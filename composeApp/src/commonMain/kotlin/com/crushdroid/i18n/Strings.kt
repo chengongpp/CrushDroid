@@ -298,6 +298,15 @@ interface AppStrings {
     val reconnectNow: String
     val sseDisconnectedBanner: (String) -> String
     val ssePausedBackground: String
+    // Remote Directory Browser
+    val parentDirectory: String
+    val homeDirectory: String
+    val newFolder: String
+    val folderNamePlaceholder: String
+    val noSubfolders: String
+    val showHiddenFolders: String
+    val browsePathAction: String
+    val openServerCwd: String
 }
 
 object EnStrings : AppStrings {
@@ -573,6 +582,14 @@ object EnStrings : AppStrings {
     override val reconnectNow = "Reconnect"
     override val sseDisconnectedBanner: (String) -> String = { "Live stream disconnected: $it" }
     override val ssePausedBackground = "Paused in background"
+    override val parentDirectory = "Parent directory"
+    override val homeDirectory = "Home directory"
+    override val newFolder = "New Folder"
+    override val folderNamePlaceholder = "Folder name..."
+    override val noSubfolders = "No subfolders"
+    override val showHiddenFolders = "Hidden folders"
+    override val browsePathAction = "Browse"
+    override val openServerCwd = "Open server directory (.)"
 }
 
 object ZhCnStrings : AppStrings {
@@ -848,6 +865,14 @@ object ZhCnStrings : AppStrings {
     override val reconnectNow = "立即重连"
     override val sseDisconnectedBanner: (String) -> String = { "实时长连接已断开：$it" }
     override val ssePausedBackground = "后台已暂停长连接以省电"
+    override val parentDirectory = "上级目录"
+    override val homeDirectory = "主目录"
+    override val newFolder = "新建文件夹"
+    override val folderNamePlaceholder = "文件夹名称..."
+    override val noSubfolders = "无子文件夹"
+    override val showHiddenFolders = "显示隐藏目录"
+    override val browsePathAction = "浏览"
+    override val openServerCwd = "打开服务器当前目录 (.)"
 }
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {

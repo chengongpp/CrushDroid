@@ -11,6 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -33,6 +35,8 @@ import com.crushdroid.state.WorkspaceTab
 import com.crushdroid.ui.components.ThemePickerDialog
 import com.crushdroid.ui.theme.LocalCrushFonts
 import com.crushdroid.ui.theme.LocalCrushPalette
+import com.crushdroid.util.RemoteFsHelper
+import kotlinx.coroutines.launch
 
 /**
  * Unified collapsible Workspace -> Sessions tree.
@@ -64,57 +68,36 @@ fun WorkspaceSessionTree(
             .statusBarsPadding()
             .then(if (!isSidebar) Modifier.navigationBarsPadding() else Modifier),
     ) {
-        // Compact Header Bar
+        // Compact Header Bar (aligned to 44dp split tab bar height)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(44.dp)
                 .background(palette.bgBase)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "CRUSH",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = fonts.mono,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.5.sp,
-                        ),
-                        color = palette.secondary,
-                    )
-                    Text(
-                        text = state.serverVersion?.version.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.accent,
-                    )
-                }
-                Text(
-                    text = store.currentApiBaseUrl.removePrefix("http://").removePrefix("https://"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.fgMoreSubtle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            val hostLabel = store.currentApiBaseUrl.removePrefix("http://").removePrefix("https://")
+            val headerTitle = state.activeProfile?.name?.ifBlank { hostLabel } ?: hostLabel
+            Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = fonts.mono),
+                color = palette.fgBase,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
 
-            // Compact + Workspace button
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = palette.primary.copy(alpha = 0.22f),
-                modifier = Modifier
-                    .border(1.dp, palette.primary.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                    .clickable { showOpenWorkspaceDialog = true },
+            IconButton(
+                onClick = { showOpenWorkspaceDialog = true },
+                modifier = Modifier.size(30.dp),
             ) {
-                Text(
-                    text = s.newWorkspace,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.fgBase,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                Icon(
+                    Icons.Outlined.CreateNewFolder,
+                    contentDescription = s.openWorkspace,
+                    tint = palette.accent,
+                    modifier = Modifier.size(18.dp),
                 )
             }
 
@@ -320,8 +303,13 @@ fun WorkspaceSessionTree(
 
     // Open / Create Workspace Dialog
     if (showOpenWorkspaceDialog) {
+        val anchorPath = state.activeWorkspace?.path ?: state.workspaces.firstOrNull()?.path
         OpenWorkspaceDialog(
             recentPaths = state.activeProfile?.recentPaths.orEmpty(),
+            initialBrowsePath = anchorPath?.let { RemoteFsHelper.parentPath(it) }.orEmpty(),
+            canBrowseRemote = state.activeWorkspace != null || state.workspaces.isNotEmpty(),
+            onListDirs = { target -> store.listRemoteDirectories(target) },
+            onCreateFolder = { parent, name -> store.createRemoteDirectory(parent, name) },
             onDismiss = { showOpenWorkspaceDialog = false },
             onOpen = { path, permMode, debug, dataDir ->
                 store.openOrCreateWorkspace(
@@ -593,17 +581,58 @@ private fun SessionTreeRow(
 @Composable
 private fun OpenWorkspaceDialog(
     recentPaths: List<String>,
+    initialBrowsePath: String,
+    canBrowseRemote: Boolean,
+    onListDirs: suspend (String?) -> Result<com.crushdroid.util.RemoteDirListing>,
+    onCreateFolder: suspend (String, String) -> Result<String>,
     onDismiss: () -> Unit,
     onOpen: (path: String, permMode: String, debug: Boolean, dataDir: String) -> Unit,
 ) {
     val palette = LocalCrushPalette.current
-    val fonts = LocalCrushFonts.current
     val s = LocalStrings.current
-    var path by remember { mutableStateOf(recentPaths.firstOrNull().orEmpty()) }
+    val coroutineScope = rememberCoroutineScope()
+
+    var path by remember { mutableStateOf(initialBrowsePath.ifBlank { recentPaths.firstOrNull().orEmpty() }) }
     var selectedMode by remember { mutableStateOf(PermissionMode.NORMAL) }
     var dataDir by remember { mutableStateOf("") }
     var debug by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
+
+    // Remote directory browser state
+    var browserDirs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isBrowsing by remember { mutableStateOf(false) }
+    var browseError by remember { mutableStateOf<String?>(null) }
+    var showHidden by remember { mutableStateOf(false) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var isCreatingFolder by remember { mutableStateOf(false) }
+
+    fun navigateTo(target: String?) {
+        if (!canBrowseRemote) return
+        coroutineScope.launch {
+            isBrowsing = true
+            browseError = null
+            onListDirs(target)
+                .onSuccess { listing ->
+                    path = listing.currentPath
+                    browserDirs = listing.directories
+                }
+                .onFailure { e ->
+                    browseError = e.message ?: "Browse failed"
+                }
+            isBrowsing = false
+        }
+    }
+
+    LaunchedEffect(canBrowseRemote) {
+        if (canBrowseRemote) {
+            navigateTo(initialBrowsePath.ifBlank { null })
+        }
+    }
+
+    val visibleDirs = remember(browserDirs, showHidden) {
+        if (showHidden) browserDirs else browserDirs.filterNot { it.startsWith(".") }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -619,8 +648,25 @@ private fun OpenWorkspaceDialog(
                     placeholder = { Text(s.serverDirPlaceholder) },
                     singleLine = true,
                     shape = RoundedCornerShape(4.dp),
+                    trailingIcon = if (canBrowseRemote) {
+                        {
+                            IconButton(
+                                onClick = { navigateTo(path.trim().ifBlank { null }) },
+                                enabled = !isBrowsing,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = s.browsePathAction,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
                 if (recentPaths.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -628,13 +674,242 @@ private fun OpenWorkspaceDialog(
                     ) {
                         recentPaths.forEach { recent ->
                             AssistChip(
-                                onClick = { path = recent },
+                                onClick = {
+                                    path = recent
+                                    if (canBrowseRemote) navigateTo(recent)
+                                },
                                 shape = RoundedCornerShape(4.dp),
                                 label = { Text(recent.substringAfterLast('/').substringAfterLast('\\').ifBlank { recent }) },
                             )
                         }
                     }
                 }
+
+                if (canBrowseRemote) {
+                    // Remote Directory Browser Box
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.bgBase)
+                            .border(1.dp, palette.separator, RoundedCornerShape(4.dp)),
+                    ) {
+                        // Browser Toolbar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.bgLessVisible.copy(alpha = 0.7f))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            IconButton(
+                                onClick = { navigateTo(RemoteFsHelper.parentPath(path)) },
+                                enabled = !isBrowsing && path.isNotBlank() && !RemoteFsHelper.isRootPath(path),
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.ArrowUpward,
+                                    contentDescription = s.parentDirectory,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { navigateTo("~") },
+                                enabled = !isBrowsing,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Home,
+                                    contentDescription = s.homeDirectory,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { showHidden = !showHidden },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    if (showHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                    contentDescription = s.showHiddenFolders,
+                                    tint = if (showHidden) palette.accent else palette.fgMoreSubtle,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { navigateTo(path.trim().ifBlank { null }) },
+                                enabled = !isBrowsing,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Refresh,
+                                    contentDescription = s.refresh,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Surface(
+                                shape = RoundedCornerShape(3.dp),
+                                color = if (creatingFolder) palette.primary.copy(alpha = 0.25f) else palette.bgLeastVisible,
+                                modifier = Modifier
+                                    .border(1.dp, palette.separator, RoundedCornerShape(3.dp))
+                                    .clickable { creatingFolder = !creatingFolder },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.CreateNewFolder,
+                                        contentDescription = s.newFolder,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(s.newFolder, style = MaterialTheme.typography.labelSmall, color = palette.fgBase)
+                                }
+                            }
+                        }
+
+                        // Inline New Folder Creator
+                        if (creatingFolder) {
+                            HorizontalDivider(color = palette.separator, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.bgLeastVisible)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = newFolderName,
+                                    onValueChange = { newFolderName = it },
+                                    placeholder = { Text(s.folderNamePlaceholder, style = MaterialTheme.typography.bodySmall) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val parent = path.trim()
+                                        val name = newFolderName.trim()
+                                        if (name.isBlank() || isCreatingFolder) return@IconButton
+                                        coroutineScope.launch {
+                                            isCreatingFolder = true
+                                            browseError = null
+                                            onCreateFolder(parent, name)
+                                                .onSuccess { createdPath ->
+                                                    newFolderName = ""
+                                                    creatingFolder = false
+                                                    navigateTo(createdPath)
+                                                }
+                                                .onFailure { e ->
+                                                    browseError = e.message ?: "Create folder failed"
+                                                }
+                                            isCreatingFolder = false
+                                        }
+                                    },
+                                    enabled = newFolderName.isNotBlank() && !isCreatingFolder,
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    if (isCreatingFolder) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp)
+                                    } else {
+                                        Icon(Icons.Outlined.Check, contentDescription = s.create, tint = palette.success, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        creatingFolder = false
+                                        newFolderName = ""
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = s.cancel, tint = palette.fgMoreSubtle, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = palette.separator, thickness = 1.dp)
+
+                        // Subdirectory List
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 96.dp, max = 200.dp),
+                        ) {
+                            when {
+                                isBrowsing -> {
+                                    Box(modifier = Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = palette.accent)
+                                    }
+                                }
+                                browseError != null -> {
+                                    Text(
+                                        text = browseError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.destructive,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                                visibleDirs.isEmpty() -> {
+                                    Box(modifier = Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                                        Text(s.noSubfolders, style = MaterialTheme.typography.bodySmall, color = palette.fgMoreSubtle)
+                                    }
+                                }
+                                else -> {
+                                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                                        items(visibleDirs, key = { it }) { dirName ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { navigateTo(RemoteFsHelper.joinPath(path, dirName)) }
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Folder,
+                                                    contentDescription = null,
+                                                    tint = palette.accent,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = dirName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.fgBase,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = palette.fgMostSubtle,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            }
+                                            HorizontalDivider(color = palette.separator.copy(alpha = 0.45f), thickness = 1.dp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Cold start (0 workspaces open yet): offer 1-tap open server working directory
+                    OutlinedButton(
+                        onClick = { onOpen(".", selectedMode, debug, dataDir) },
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.openServerCwd, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

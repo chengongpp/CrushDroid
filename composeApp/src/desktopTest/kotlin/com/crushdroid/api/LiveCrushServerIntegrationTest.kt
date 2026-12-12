@@ -1,5 +1,6 @@
 package com.crushdroid.api
 
+import com.crushdroid.util.RemoteFsHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -144,6 +145,28 @@ class LiveCrushServerIntegrationTest {
             }
             val needsInit = client.projectNeedsInit(ws.id)
             assertNotNull(needsInit)
+
+            // 6b. Remote directory browsing & folder creation via ephemeral shell session (no chat pollution)
+            val mkdirResp = client.runShellCommand(
+                workspaceId = ws.id,
+                sessionId = RemoteFsHelper.EPHEMERAL_SHELL_SESSION_ID,
+                command = RemoteFsHelper.buildMkdirCommand(tempWorkDir.absolutePath, "sub_workspace_dir"),
+            )
+            assertEquals(0, mkdirResp.exitCode, "Remote mkdir failed: ${mkdirResp.output}")
+            val createdPath = RemoteFsHelper.parseCreatedPath(mkdirResp.output)
+            assertNotNull(createdPath, "Expected resolved created path from mkdir output: ${mkdirResp.output}")
+            assertTrue(File(tempWorkDir, "sub_workspace_dir").isDirectory, "Created folder should exist on disk")
+
+            val listResp = client.runShellCommand(
+                workspaceId = ws.id,
+                sessionId = RemoteFsHelper.EPHEMERAL_SHELL_SESSION_ID,
+                command = RemoteFsHelper.buildListDirsCommand(tempWorkDir.absolutePath),
+            )
+            assertEquals(0, listResp.exitCode, "Remote listDirs failed: ${listResp.output}")
+            val listing = RemoteFsHelper.parseListingOutput(listResp.output, tempWorkDir.absolutePath)
+            assertTrue("sub_workspace_dir" in listing.directories, "Expected sub_workspace_dir in ${listing.directories}")
+            val sessMessagesAfterBrowse = client.listMessages(ws.id, session.id)
+            assertTrue(sessMessagesAfterBrowse.isEmpty(), "Browsing must not pollute session messages")
 
             // 7. Cleanup session, workspace, SSE, client
             sseJob.cancel()

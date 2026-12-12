@@ -55,40 +55,46 @@ fun ExtensionsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.bgLeastVisible)
-                .then(if (showBackToTree) Modifier.statusBarsPadding() else Modifier)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .then(if (showBackToTree) Modifier.statusBarsPadding() else Modifier),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (showBackToTree) {
-                IconButton(onClick = { store.showMobileTree() }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, modifier = Modifier.size(19.dp))
+                IconButton(onClick = { store.showMobileTree() }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, tint = palette.fgBase, modifier = Modifier.size(19.dp))
                 }
             }
-            Text(s.extensions, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { store.refreshExtensions() }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, modifier = Modifier.size(18.dp))
-            }
-        }
-
-        TabRow(
-            selectedTabIndex = subTab.ordinal,
-            containerColor = palette.bgLeastVisible,
-            contentColor = palette.accent,
-        ) {
-            ExtSubTab.entries.forEach { tab ->
-                val (label, count) = when (tab) {
-                    ExtSubTab.MCP -> s.mcpTab to state.mcpStates.size
-                    ExtSubTab.LSP -> s.lspTab to state.lspStates.size
-                    ExtSubTab.SKILLS -> s.skillsTab to state.skills.size
+            TabRow(
+                selectedTabIndex = subTab.ordinal,
+                containerColor = palette.bgLeastVisible,
+                contentColor = palette.accent,
+                divider = {},
+                modifier = Modifier.weight(1f),
+            ) {
+                ExtSubTab.entries.forEach { tab ->
+                    val (label, count) = when (tab) {
+                        ExtSubTab.MCP -> s.mcpTab to state.mcpStates.size
+                        ExtSubTab.LSP -> s.lspTab to state.lspStates.size
+                        ExtSubTab.SKILLS -> s.skillsTab to state.skills.size
+                    }
+                    val selected = subTab == tab
+                    Tab(
+                        selected = selected,
+                        onClick = { subTab = tab },
+                        text = {
+                            Text(
+                                text = "$label ($count)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) palette.accent else palette.fgSubtle,
+                            )
+                        },
+                    )
                 }
-                Tab(
-                    selected = subTab == tab,
-                    onClick = { subTab = tab },
-                    text = { Text("$label ($count)", style = MaterialTheme.typography.labelMedium) },
-                )
+            }
+            IconButton(onClick = { store.refreshExtensions() }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, tint = palette.fgSubtle, modifier = Modifier.size(17.dp))
             }
         }
+        HorizontalDivider(color = palette.separator, thickness = 1.dp)
 
         when (subTab) {
             ExtSubTab.MCP -> McpSubScreen(
@@ -254,7 +260,7 @@ private fun McpSubScreen(
 
         if (state.mcpPendingAuth.isNotEmpty()) {
             item { Text(s.pendingMcpAuth, style = MaterialTheme.typography.titleMedium, color = palette.warning) }
-            items(state.mcpPendingAuth, key = { it.name }) { pending ->
+            items(state.mcpPendingAuth.distinctBy { it.name }, key = { "pending:${it.name}" }) { pending ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -280,7 +286,7 @@ private fun McpSubScreen(
         if (state.mcpStates.isEmpty()) {
             item { Text(s.noMcpConfigured, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle) }
         } else {
-            items(state.mcpStates.values.sortedBy { it.name }, key = { it.name }) { mcp ->
+            items(state.mcpStates.values.sortedBy { it.name }.distinctBy { it.name }, key = { "mcp:${it.name}" }) { mcp ->
                 val isDisabled = mcp.state == "disabled" || mcp.name in state.mcpDisabled
                 val badgeColor = when (mcp.state) {
                     "connected" -> palette.success
@@ -334,7 +340,7 @@ private fun McpSubScreen(
 
         if (state.mcpPrompts.isNotEmpty()) {
             item { Text(s.mcpPromptsCount(state.mcpPrompts.size), style = MaterialTheme.typography.titleMedium) }
-            items(state.mcpPrompts, key = { "${it.clientId}:${it.promptId}" }) { p ->
+            items(state.mcpPrompts.distinctBy { "${it.clientId}:${it.promptId}" }, key = { "prompt:${it.clientId}:${it.promptId}" }) { p ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -500,7 +506,7 @@ private fun SkillsSubScreen(
         if (state.skills.isEmpty()) {
             item { Text(s.noSkillsDiscovered, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle) }
         } else {
-            items(state.skills, key = { it.id.ifBlank { it.name } }) { skill ->
+            items(state.skills.distinctBy { it.id.ifBlank { it.name } }, key = { "skill:${it.id.ifBlank { it.name }}" }) { skill ->
                 val isDisabled = skill.name in state.disabledSkills
                 Column(
                     modifier = Modifier
@@ -546,7 +552,7 @@ private fun SkillsSubScreen(
         val errored = state.skillStates.filter { it.state != 0 || it.error.isNotBlank() }
         if (errored.isNotEmpty()) {
             item { Text(s.skillDiscoveryErrors, style = MaterialTheme.typography.titleMedium, color = palette.destructive) }
-            items(errored, key = { "${it.name}:${it.path}" }) { st ->
+            items(errored.distinctBy { "${it.name}:${it.path}" }, key = { "skill-err:${it.name}:${it.path}" }) { st ->
                 Text("${st.name} (${st.path}): ${st.error}", style = MaterialTheme.typography.bodySmall, color = palette.destructive)
             }
         }

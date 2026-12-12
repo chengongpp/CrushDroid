@@ -12,6 +12,9 @@ import com.crushdroid.platform.encodeBase64
 import com.crushdroid.platform.generateUuidV4
 import com.crushdroid.platform.ioDispatcher
 import com.crushdroid.ui.theme.CrushThemes
+import com.crushdroid.util.RemoteDirListing
+import com.crushdroid.util.RemoteFsHelper
+import com.crushdroid.util.ToolResultParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -620,6 +624,58 @@ class CrushStore {
                 if (t is CancellationException) throw t
                 _state.update { it.copy(isLoading = false) }
                 showError("Open workspace failed: ${t.message}")
+            }
+        }
+    }
+
+    // =========================================================================
+    // Remote Directory Browsing & Folder Creation (via anchor workspace shell)
+    // =========================================================================
+
+    suspend fun listRemoteDirectories(targetPath: String?): Result<RemoteDirListing> {
+        val client = api ?: return Result.failure(IllegalStateException("Not connected"))
+        val anchor = _state.value.activeWorkspace ?: _state.value.workspaces.firstOrNull()
+            ?: return Result.failure(IllegalStateException("No open workspace available to browse remote filesystem"))
+        return withContext(ioDispatcher) {
+            runCatching {
+                val cmd = RemoteFsHelper.buildListDirsCommand(targetPath)
+                val resp = client.runShellCommand(
+                    workspaceId = anchor.id,
+                    sessionId = RemoteFsHelper.EPHEMERAL_SHELL_SESSION_ID,
+                    command = cmd,
+                )
+                if (resp.exitCode != 0) {
+                    val err = ToolResultParser.stripAnsi(resp.output).trim().ifBlank { "exit ${resp.exitCode}" }
+                    error(err)
+                }
+                RemoteFsHelper.parseListingOutput(
+                    rawOutput = resp.output,
+                    fallbackPath = targetPath?.takeIf { it.isNotBlank() } ?: anchor.path,
+                )
+            }
+        }
+    }
+
+    suspend fun createRemoteDirectory(parentPath: String, folderName: String): Result<String> {
+        val client = api ?: return Result.failure(IllegalStateException("Not connected"))
+        val anchor = _state.value.activeWorkspace ?: _state.value.workspaces.firstOrNull()
+            ?: return Result.failure(IllegalStateException("No open workspace available to create folder"))
+        val validName = RemoteFsHelper.validateFolderName(folderName)
+            ?: return Result.failure(IllegalArgumentException("Invalid folder name"))
+        return withContext(ioDispatcher) {
+            runCatching {
+                val cmd = RemoteFsHelper.buildMkdirCommand(parentPath, validName)
+                val resp = client.runShellCommand(
+                    workspaceId = anchor.id,
+                    sessionId = RemoteFsHelper.EPHEMERAL_SHELL_SESSION_ID,
+                    command = cmd,
+                )
+                if (resp.exitCode != 0) {
+                    val err = ToolResultParser.stripAnsi(resp.output).trim().ifBlank { "exit ${resp.exitCode}" }
+                    error(err)
+                }
+                RemoteFsHelper.parseCreatedPath(resp.output)
+                    ?: RemoteFsHelper.joinPath(parentPath, validName)
             }
         }
     }

@@ -56,46 +56,51 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(palette.bgBase),
     ) {
-        // Compact Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.bgLeastVisible)
-                .then(if (showBackToTree) Modifier.statusBarsPadding() else Modifier)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .then(if (showBackToTree) Modifier.statusBarsPadding() else Modifier),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (showBackToTree) {
-                IconButton(onClick = { store.showMobileTree() }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, modifier = Modifier.size(19.dp))
+                IconButton(onClick = { store.showMobileTree() }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, tint = palette.fgBase, modifier = Modifier.size(19.dp))
                 }
             }
-            Text(s.modelsAndConfig, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { store.refreshProvidersAndConfig() }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, modifier = Modifier.size(18.dp))
-            }
-        }
-
-        TabRow(
-            selectedTabIndex = section.ordinal,
-            containerColor = palette.bgLeastVisible,
-            contentColor = palette.accent,
-        ) {
-            SettingsSection.entries.forEach { sec ->
-                val title = when (sec) {
-                    SettingsSection.MODELS -> s.modelsTab
-                    SettingsSection.PROVIDERS -> s.providersTab
-                    SettingsSection.CONFIG -> s.configTab
-                    SettingsSection.LOGS -> s.eventsTab
+            TabRow(
+                selectedTabIndex = section.ordinal,
+                containerColor = palette.bgLeastVisible,
+                contentColor = palette.accent,
+                divider = {},
+                modifier = Modifier.weight(1f),
+            ) {
+                SettingsSection.entries.forEach { sec ->
+                    val title = when (sec) {
+                        SettingsSection.MODELS -> s.modelsTab
+                        SettingsSection.PROVIDERS -> s.providersTab
+                        SettingsSection.CONFIG -> s.configTab
+                        SettingsSection.LOGS -> s.eventsTab
+                    }
+                    val selected = section == sec
+                    Tab(
+                        selected = selected,
+                        onClick = { section = sec },
+                        text = {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) palette.accent else palette.fgSubtle,
+                            )
+                        },
+                    )
                 }
-                Tab(
-                    selected = section == sec,
-                    onClick = { section = sec },
-                    text = { Text(title, style = MaterialTheme.typography.labelMedium) },
-                )
+            }
+            IconButton(onClick = { store.refreshProvidersAndConfig() }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, tint = palette.fgSubtle, modifier = Modifier.size(17.dp))
             }
         }
+        HorizontalDivider(color = palette.separator, thickness = 1.dp)
 
         when (section) {
             SettingsSection.MODELS -> ModelsSection(

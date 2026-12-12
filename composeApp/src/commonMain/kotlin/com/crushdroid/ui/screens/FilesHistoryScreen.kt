@@ -21,6 +21,7 @@ import com.crushdroid.i18n.LocalStrings
 import com.crushdroid.state.CrushStore
 import com.crushdroid.state.CrushUiState
 import com.crushdroid.ui.components.CodeBlockView
+import com.crushdroid.ui.components.SyntaxHighlighter
 import com.crushdroid.ui.components.UnifiedDiffView
 import com.crushdroid.ui.theme.LocalCrushPalette
 import com.crushdroid.util.DiffUtil
@@ -46,36 +47,32 @@ fun FilesHistoryScreen(
             .fillMaxSize()
             .background(palette.bgBase),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.bgLeastVisible)
-                .then(if (showBackToTree) Modifier.statusBarsPadding() else Modifier)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (showBackToTree) {
+        if (showBackToTree) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.bgLeastVisible)
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 IconButton(onClick = { store.showMobileTree() }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, modifier = Modifier.size(19.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.workspacesAndSessions, tint = palette.fgBase, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = { store.refreshFileHistory() }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, tint = palette.fgSubtle, modifier = Modifier.size(18.dp))
                 }
             }
-            Text(s.filesAndDiffs, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { showHostContextDialog = true }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.EditLocationAlt, contentDescription = s.hostEditorContext, modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = { store.refreshFileHistory() }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, modifier = Modifier.size(18.dp))
-            }
+            HorizontalDivider(color = palette.separator, thickness = 1.dp)
         }
-        HorizontalDivider(color = palette.separator, thickness = 1.dp)
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
+            item(key = "host-context") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -100,16 +97,27 @@ fun FilesHistoryScreen(
                 }
             }
 
-            item {
-                Text(s.sessionFileChanges(grouped.size), style = MaterialTheme.typography.titleMedium, color = palette.fgBase)
+            item(key = "changes-header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(s.sessionFileChanges(grouped.size), style = MaterialTheme.typography.titleMedium, color = palette.fgBase)
+                    if (!showBackToTree) {
+                        IconButton(onClick = { store.refreshFileHistory() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, tint = palette.fgSubtle, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
 
             if (grouped.isEmpty()) {
-                item {
+                item(key = "no-file-changes") {
                     Text(s.noFileChanges, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle)
                 }
             } else {
-                items(grouped.entries.toList(), key = { it.key }) { (path, versions) ->
+                items(grouped.entries.toList(), key = { "hist:${it.key}" }) { (path, versions) ->
                     val isExpanded = selectedPath == path
                     FileHistoryCard(
                         path = path,
@@ -120,15 +128,16 @@ fun FilesHistoryScreen(
                 }
             }
 
-            item {
-                Text(s.trackedReadFiles(state.trackedFiles.size), style = MaterialTheme.typography.titleMedium, color = palette.fgBase)
+            val uniqueTracked = state.trackedFiles.distinct()
+            item(key = "tracked-header") {
+                Text(s.trackedReadFiles(uniqueTracked.size), style = MaterialTheme.typography.titleMedium, color = palette.fgBase)
             }
-            if (state.trackedFiles.isEmpty()) {
-                item {
+            if (uniqueTracked.isEmpty()) {
+                item(key = "no-tracked-files") {
                     Text(s.noTrackedFiles, style = MaterialTheme.typography.bodySmall, color = palette.fgMoreSubtle)
                 }
             } else {
-                items(state.trackedFiles, key = { it }) { filePath ->
+                items(uniqueTracked, key = { "tracked:$it" }) { filePath ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -271,7 +280,10 @@ private fun FileHistoryCard(
                 }
 
                 if (showRaw || versions.size == 1) {
-                    CodeBlockView(code = versions.last().content, language = path.substringAfterLast('.', "txt"))
+                    CodeBlockView(
+                        code = versions.last().content.take(24_000),
+                        language = SyntaxHighlighter.languageFromFilePath(path).ifBlank { path.substringAfterLast('.', "txt") },
+                    )
                 } else {
                     val diffLines = remember(versions) {
                         DiffUtil.compute(versions.first().content, versions.last().content)

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -215,35 +214,36 @@ private fun MainResponsiveShell(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(onClick = { store.toggleSidebarCollapsed() }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Outlined.Menu, contentDescription = s.expandSidebar, tint = palette.fgBase)
+                                    Icon(Icons.Outlined.KeyboardDoubleArrowRight, contentDescription = s.expandSidebar, tint = palette.accent, modifier = Modifier.size(19.dp))
                                 }
                             }
                             HorizontalDivider(color = palette.separator, thickness = 1.dp)
                         }
                         EmptySessionPlaceholder()
                     } else {
-                        // Ultra-compact top tab strip with left sidebar collapse/expand toggle
+                        // Ultra-compact top tab strip (expand button only shown when sidebar is collapsed)
                         CompactWorkspaceTabBar(
                             tabs = tabs,
                             selected = state.workspaceTab,
                             onSelect = { store.selectTab(it) },
-                            sidebarToggle = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clickable { store.toggleSidebarCollapsed() },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = if (state.sidebarCollapsed) Icons.Outlined.Menu
-                                        else Icons.AutoMirrored.Outlined.MenuOpen,
-                                        contentDescription = if (state.sidebarCollapsed) s.expandSidebar else s.collapseSidebar,
-                                        tint = if (state.sidebarCollapsed) palette.accent else palette.fgSubtle,
-                                        modifier = Modifier.size(19.dp),
-                                    )
+                            sidebarToggle = if (state.sidebarCollapsed) {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clickable { store.toggleSidebarCollapsed() },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardDoubleArrowRight,
+                                            contentDescription = s.expandSidebar,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    VerticalDivider(color = palette.separator, thickness = 1.dp)
                                 }
-                                VerticalDivider(color = palette.separator, thickness = 1.dp)
-                            },
+                            } else null,
                         )
                         HorizontalDivider(color = palette.separator, thickness = 1.dp)
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
