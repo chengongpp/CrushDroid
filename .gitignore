@@ -1,0 +1,12 @@
+Temp/
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.cxx/
+*.apk
+!dist/*.apk

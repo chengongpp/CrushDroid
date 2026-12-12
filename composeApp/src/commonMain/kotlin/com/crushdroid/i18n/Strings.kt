@@ -1,0 +1,836 @@
+package com.crushdroid.i18n
+
+import androidx.compose.runtime.staticCompositionLocalOf
+
+enum class AppLanguage(val code: String, val label: String) {
+    EN("en", "EN"),
+    ZH_CN("zh-CN", "简体中文"),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            if (code != null && code.startsWith("zh", ignoreCase = true)) ZH_CN else EN
+    }
+}
+
+interface AppStrings {
+    // Common
+    val cancel: String
+    val save: String
+    val close: String
+    val delete: String
+    val create: String
+    val apply: String
+    val refresh: String
+    val retry: String
+    val edit: String
+    val rename: String
+    val clear: String
+    val start: String
+    val stop: String
+    val send: String
+    val copyCode: String
+    val disconnect: String
+    val connect: String
+    val connecting: String
+    val language: String
+    // Connect Screen
+    val apiClientBadge: String
+    val connectSubtitle: String
+    val quickConnect: String
+    val serverUrlLabel: String
+    val serverUrlPlaceholder: String
+    val savedServers: String
+    val newProfile: String
+    val editProfile: String
+    val displayName: String
+    val baseUrlLabel: String
+    val proxyHeaderName: String
+    val proxyHeaderValue: String
+    val proxyHeaderPlaceholder: String
+    val trustSelfSignedTls: String
+    val trustSelfSignedTlsDesc: String
+    val authHeaderBadge: String
+    val selfSignedBadge: String
+    val recentPathsCount: (Int) -> String
+    val serverStartupHintTitle: String
+    val serverStartupHintBody: String
+    // Workspace-Session Unified Tree
+    val workspacesAndSessions: String
+    val openWorkspace: String
+    val newWorkspace: String
+    val openWorkspaceTitle: String
+    val serverDirPath: String
+    val serverDirPlaceholder: String
+    val permissionModeLabel: String
+    val advancedOptions: String
+    val hideAdvanced: String
+    val customDataDir: String
+    val enableWorkspaceDebug: String
+    val shutdownIdle: String
+    val apiDocs: String
+    val filterSessionsPlaceholder: String
+    val noWorkspacesHint: String
+    val noSessionsInWorkspace: String
+    val newSession: String
+    val newSessionTitle: String
+    val sessionTitleOptional: String
+    val renameSessionTitle: String
+    val untitledSession: String
+    val subSessionOf: (String) -> String
+    val selectSessionHint: String
+    val selectSessionSubhint: String
+    val busyTag: String
+    val msgsUnit: String
+    val clientsUnit: String
+    val closeWorkspace: String
+    // Navigation Tabs
+    val tabChat: String
+    val tabFiles: String
+    val tabTools: String
+    val tabConfig: String
+    // Chat Screen
+    val readyToCrush: String
+    val readyToCrushHint: String
+    val configureProviderModel: String
+    val selectModel: String
+    val agentCoder: String
+    val agentPlan: String
+    val permPrefix: String
+    val todosLabel: String
+    val jobsLabel: String
+    val autoApproveSession: String
+    val addSessionNote: String
+    val compactContext: String
+    val undoCompaction: String
+    val reloadAgentConfig: String
+    val shellModePlaceholder: String
+    val queueFollowUpPlaceholder: String
+    val askCrushPlaceholder: String
+    val runningShell: String
+    val crushWorking: String
+    val queuedPrefix: (Int) -> String
+    val compactionPreviewTitle: (Int, Int, Long) -> String
+    val acceptCompaction: String
+    val discard: String
+    val compactDialogTitle: String
+    val compactDialogDesc: String
+    val compactInstructionsLabel: String
+    val preview: String
+    val compactNow: String
+    val sessionNoteLabel: String
+    val injectNote: String
+    val thinkingLabel: String
+    val thoughtForSeconds: (Long) -> String
+    val compactedSummary: String
+    val subAgentLabel: String
+    val failedTag: String
+    val doneTag: String
+    val runningTag: String
+    val okTag: String
+    val errorTag: String
+    val exitCodeLabel: (Int) -> String
+    val activeSessionTodos: (Int, Int) -> String
+    // Files & Diffs
+    val filesAndDiffs: String
+    val hostEditorContext: String
+    val noHostContextHint: String
+    val sessionFileChanges: (Int) -> String
+    val noFileChanges: String
+    val trackedReadFiles: (Int) -> String
+    val noTrackedFiles: String
+    val syncHostContextTitle: String
+    val activeFilePath: String
+    val lineNumberLabel: String
+    val openFilesLabel: String
+    val sync: String
+    val diffVersionsLabel: (Long, Long) -> String
+    val latestFullFile: String
+    val versionsCount: (Int) -> String
+    // Extensions (MCP / LSP / Skills)
+    val extensions: String
+    val mcpTab: String
+    val lspTab: String
+    val skillsTab: String
+    val enableDockerMcp: String
+    val disableDocker: String
+    val readUri: String
+    val pendingMcpAuth: String
+    val authorize: String
+    val mcpServersCount: (Int) -> String
+    val noMcpConfigured: String
+    val mcpPromptsCount: (Int) -> String
+    val insertIntoChat: String
+    val noArgsRequired: String
+    val readMcpResource: String
+    val mcpServerName: String
+    val resourceUri: String
+    val readAction: String
+    val mcpResourceContents: String
+    val startLspPathLabel: String
+    val stopAllLsps: String
+    val noLspActive: String
+    val noDiagnostics: String
+    val noSkillsDiscovered: String
+    val viewSkillMd: String
+    val invokeSkill: String
+    val skillDiscoveryErrors: String
+    // Settings (Models / Providers / Config / Events)
+    val modelsAndConfig: String
+    val modelsTab: String
+    val providersTab: String
+    val configTab: String
+    val eventsTab: String
+    val currentAssignment: String
+    val sessionModelLabel: String
+    val inheritsLarge: String
+    val largeModelLabel: String
+    val smallModelLabel: String
+    val unsetLabel: String
+    val pinToSession: String
+    val defaultLarge: String
+    val defaultSmall: String
+    val workspaceScope: String
+    val globalScope: String
+    val searchModelPlaceholder: String
+    val selectModelTitle: (String) -> String
+    val reasoningEffort: String
+    val enableThinkingMode: String
+    val maxTokensOptional: String
+    val setProviderKeyTitle: String
+    val providerIdLabel: String
+    val apiKeyLabel: String
+    val customBaseUrlOptional: String
+    val providerTypeOptional: String
+    val saveProviderSettings: String
+    val refreshOAuth: String
+    val importCopilotBtn: String
+    val availableProvidersCount: (Int) -> String
+    val statusOAuth: String
+    val statusApiKeySet: String
+    val statusNotConfigured: String
+    val projectInitAndAgent: String
+    val projectNeedsInitMsg: String
+    val projectInitializedMsg: String
+    val runInitPrompt: String
+    val markInited: String
+    val initAgent: String
+    val reloadAgent: String
+    val autoCompactionEnabled: String
+    val hostThemeSync: String
+    val syncPantera: String
+    val syncEmerald: String
+    val editConfigKeyTitle: String
+    val configKeyLabel: String
+    val configValueLabel: String
+    val setKey: String
+    val removeKey: String
+    val resolvedWorkspaceConfig: String
+    val liveSseStreamHeader: (String, Int) -> String
+    val appSettings: String
+    // Interactive Prompt Modals
+    val permissionRequired: String
+    val dangerPrefix: String
+    val pathPrefix: String
+    val deny: String
+    val allowSession: String
+    val allow: String
+    val agentQuestion: String
+    val yes: String
+    val no: String
+    val yourAnswer: String
+    val optionalNote: String
+    val submitAnswers: String
+    val gpgPinRequired: String
+    val gpgPassphraseRequired: String
+    val unlock: String
+    val sshPromptDefault: (String) -> String
+    val passwordOrPassphrase: String
+    val confirmYes: String
+    val continueAction: String
+    val submit: String
+    // Banners / Status
+    val msgProviderSaved: (String) -> String
+    val msgProviderSaveFailed: (String) -> String
+    val msgConnectionFailed: (String) -> String
+    val msgWorkspaceOpened: String
+    val msgWorkspaceClosed: String
+    val msgSessionRenamed: String
+    val msgAgentSwitched: (String) -> String
+    val msgPermModeChanged: (String) -> String
+    val msgAutoApproved: String
+    val msgNoteInjected: String
+    val msgCompacted: String
+    val msgCompactionUndone: String
+    val msgModelUpdated: (String) -> String
+    // Theme & Slash commands
+    val themeLabel: String
+    val selectThemeTitle: String
+    val syncThemeToServer: String
+    val slashCommandsTitle: String
+    val cmdNewDesc: String
+    val cmdModelDesc: String
+    val cmdCompactDesc: String
+    val cmdCompactPreviewDesc: String
+    val cmdRestoreDesc: String
+    val cmdPlanDesc: String
+    val cmdYoloDesc: String
+    val cmdSysadminDesc: String
+    val cmdAutoApproveDesc: String
+    val cmdNoteDesc: String
+    val cmdInitDesc: String
+    val cmdThemeDesc: String
+    val cmdMcpDesc: String
+    val cmdLspDesc: String
+    val cmdSkillsDesc: String
+    val cmdFilesDesc: String
+    val cmdClearQueueDesc: String
+    val cmdCancelDesc: String
+    val cmdReloadDesc: String
+    val cmdSkillBadge: String
+    val cmdMcpPromptBadge: String
+    val cmdSystemBadge: String
+}
+
+object EnStrings : AppStrings {
+    override val cancel = "Cancel"
+    override val save = "Save"
+    override val close = "Close"
+    override val delete = "Delete"
+    override val create = "Create"
+    override val apply = "Apply"
+    override val refresh = "Refresh"
+    override val retry = "Retry"
+    override val edit = "Edit"
+    override val rename = "Rename"
+    override val clear = "Clear"
+    override val start = "Start"
+    override val stop = "Stop"
+    override val send = "Send"
+    override val copyCode = "Copy"
+    override val disconnect = "Disconnect"
+    override val connect = "Connect"
+    override val connecting = "Connecting..."
+    override val language = "Language"
+    override val apiClientBadge = "1.0 API"
+    override val connectSubtitle = "HTTP / HTTPS client for Crush 1.0.0 Server"
+    override val quickConnect = "Quick Connect"
+    override val serverUrlLabel = "Server URL (http:// or https://)"
+    override val serverUrlPlaceholder = "http://192.168.1.10:8080"
+    override val savedServers = "Saved Servers"
+    override val newProfile = "New Profile"
+    override val editProfile = "Edit Server Profile"
+    override val displayName = "Display Name"
+    override val baseUrlLabel = "Base URL (HTTP / HTTPS)"
+    override val proxyHeaderName = "Optional Proxy Header Name"
+    override val proxyHeaderValue = "Optional Proxy Header Value"
+    override val proxyHeaderPlaceholder = "Bearer <token> or Basic <b64>"
+    override val trustSelfSignedTls = "Trust Self-Signed TLS"
+    override val trustSelfSignedTlsDesc = "Allow self-signed HTTPS certs on private networks"
+    override val authHeaderBadge = "Auth Header"
+    override val selfSignedBadge = "Self-signed TLS"
+    override val recentPathsCount: (Int) -> String = { "$it recent" }
+    override val serverStartupHintTitle = "Starting Crush 1.0.0 Server"
+    override val serverStartupHintBody = "crush server --host http://0.0.0.0:8080\nUse LAN/Tailscale IP (or 10.0.2.2 in emulator). For HTTPS/auth, put Caddy/Nginx/Tailscale Serve in front."
+    override val workspacesAndSessions = "Workspaces & Sessions"
+    override val openWorkspace = "Open Workspace"
+    override val newWorkspace = "+ Workspace"
+    override val openWorkspaceTitle = "Open / Create Workspace"
+    override val serverDirPath = "Server Directory Path"
+    override val serverDirPlaceholder = "/home/user/project or C:\\Users\\dev\\repo"
+    override val permissionModeLabel = "Mode"
+    override val advancedOptions = "Advanced"
+    override val hideAdvanced = "Hide Advanced"
+    override val customDataDir = "Custom Data Dir (optional)"
+    override val enableWorkspaceDebug = "Workspace Debug Logging"
+    override val shutdownIdle = "Shutdown Idle"
+    override val apiDocs = "API Docs"
+    override val filterSessionsPlaceholder = "Filter workspaces or sessions..."
+    override val noWorkspacesHint = "No active workspaces on server. Tap '+ Workspace' to open a directory."
+    override val noSessionsInWorkspace = "No sessions yet — tap + to create"
+    override val newSession = "New Session"
+    override val newSessionTitle = "New Session"
+    override val sessionTitleOptional = "Title (optional)"
+    override val renameSessionTitle = "Rename Session"
+    override val untitledSession = "Untitled Session"
+    override val subSessionOf: (String) -> String = { "Sub-session of $it" }
+    override val selectSessionHint = "Select a session"
+    override val selectSessionSubhint = "Choose a workspace and session from the left sidebar, or create a new one."
+    override val busyTag = "BUSY"
+    override val msgsUnit = "msgs"
+    override val clientsUnit = "clients"
+    override val closeWorkspace = "Close Workspace"
+    override val tabChat = "Chat"
+    override val tabFiles = "Files"
+    override val tabTools = "Tools"
+    override val tabConfig = "Config"
+    override val readyToCrush = "Ready to Crush"
+    override val readyToCrushHint = "Send a prompt below, or toggle ! Shell Mode to execute server commands."
+    override val configureProviderModel = "Configure Provider & Model"
+    override val selectModel = "Select Model"
+    override val agentCoder = "CODER"
+    override val agentPlan = "PLAN"
+    override val permPrefix = "PERM"
+    override val todosLabel = "TODOS"
+    override val jobsLabel = "JOBS"
+    override val autoApproveSession = "Auto-Approve Session"
+    override val addSessionNote = "Add Session Note"
+    override val compactContext = "Compact Context..."
+    override val undoCompaction = "Undo Compaction"
+    override val reloadAgentConfig = "Reload Agent Config"
+    override val shellModePlaceholder = "! Run server shell command..."
+    override val queueFollowUpPlaceholder = "Queue follow-up prompt..."
+    override val askCrushPlaceholder = "Ask Crush anything..."
+    override val runningShell = "Running shell command..."
+    override val crushWorking = "Crush is working..."
+    override val queuedPrefix: (Int) -> String = { "Queued ($it):" }
+    override val compactionPreviewTitle: (Int, Int, Long) -> String = { r, k, t -> "Compaction Preview (replace $r, keep $k, ~${t} tok)" }
+    override val acceptCompaction = "Accept"
+    override val discard = "Discard"
+    override val compactDialogTitle = "Compact Session Context"
+    override val compactDialogDesc = "Summarize older messages to free up context tokens."
+    override val compactInstructionsLabel = "Optional focus instructions"
+    override val preview = "Preview"
+    override val compactNow = "Compact"
+    override val sessionNoteLabel = "Context note for next turn"
+    override val injectNote = "Inject Note"
+    override val thinkingLabel = "Thinking"
+    override val thoughtForSeconds: (Long) -> String = { "Thought for ${it}s" }
+    override val compactedSummary = "SUMMARY"
+    override val subAgentLabel = "Sub-Agent"
+    override val failedTag = "FAILED"
+    override val doneTag = "DONE"
+    override val runningTag = "RUNNING"
+    override val okTag = "OK"
+    override val errorTag = "ERROR"
+    override val exitCodeLabel: (Int) -> String = { "exit $it" }
+    override val activeSessionTodos: (Int, Int) -> String = { d, t -> "Todos ($d/$t)" }
+    override val filesAndDiffs = "Files & Diffs"
+    override val hostEditorContext = "Host Editor Context"
+    override val noHostContextHint = "No active file synced (tap to edit)"
+    override val sessionFileChanges: (Int) -> String = { "Modified Files ($it)" }
+    override val noFileChanges = "No file modifications recorded in this session yet."
+    override val trackedReadFiles: (Int) -> String = { "Tracked Read Files ($it)" }
+    override val noTrackedFiles = "No files tracked by filetracker yet."
+    override val syncHostContextTitle = "Sync Host Editor Context"
+    override val activeFilePath = "Active File Path"
+    override val lineNumberLabel = "Line Number (1-based)"
+    override val openFilesLabel = "Open Files (one per line)"
+    override val sync = "Sync"
+    override val diffVersionsLabel: (Long, Long) -> String = { a, b -> "Diff v$a → v$b" }
+    override val latestFullFile = "Full File"
+    override val versionsCount: (Int) -> String = { "$it versions" }
+    override val extensions = "Extensions"
+    override val mcpTab = "MCP"
+    override val lspTab = "LSP"
+    override val skillsTab = "Skills"
+    override val enableDockerMcp = "Enable Docker"
+    override val disableDocker = "Disable Docker"
+    override val readUri = "Read URI"
+    override val pendingMcpAuth = "Pending MCP Auth"
+    override val authorize = "Authorize"
+    override val mcpServersCount: (Int) -> String = { "MCP Servers ($it)" }
+    override val noMcpConfigured = "No MCP servers configured in this workspace."
+    override val mcpPromptsCount: (Int) -> String = { "MCP Prompts ($it)" }
+    override val insertIntoChat = "Insert to Chat"
+    override val noArgsRequired = "No arguments required."
+    override val readMcpResource = "Read MCP Resource"
+    override val mcpServerName = "MCP Server Name"
+    override val resourceUri = "Resource URI"
+    override val readAction = "Read"
+    override val mcpResourceContents = "MCP Resource Contents"
+    override val startLspPathLabel = "Start LSP for file path"
+    override val stopAllLsps = "Stop All LSPs"
+    override val noLspActive = "No LSP servers active in this workspace."
+    override val noDiagnostics = "No diagnostics reported."
+    override val noSkillsDiscovered = "No skills discovered in this workspace."
+    override val viewSkillMd = "SKILL.md"
+    override val invokeSkill = "Invoke"
+    override val skillDiscoveryErrors = "Skill Discovery Errors"
+    override val modelsAndConfig = "Models & Config"
+    override val modelsTab = "Models"
+    override val providersTab = "Providers"
+    override val configTab = "Config"
+    override val eventsTab = "Events"
+    override val currentAssignment = "Current Model"
+    override val sessionModelLabel = "Session"
+    override val inheritsLarge = "(inherits large)"
+    override val largeModelLabel = "Large"
+    override val smallModelLabel = "Small"
+    override val unsetLabel = "unset"
+    override val pinToSession = "Session"
+    override val defaultLarge = "Default Large"
+    override val defaultSmall = "Default Small"
+    override val workspaceScope = "Workspace"
+    override val globalScope = "Global"
+    override val searchModelPlaceholder = "Search provider or model..."
+    override val selectModelTitle: (String) -> String = { "Select $it" }
+    override val reasoningEffort = "Reasoning Effort"
+    override val enableThinkingMode = "Enable Thinking Mode"
+    override val maxTokensOptional = "Max Tokens (optional)"
+    override val setProviderKeyTitle = "Provider Credentials & Endpoint"
+    override val providerIdLabel = "Provider ID (e.g. anthropic, openai, gemini)"
+    override val apiKeyLabel = "API Key or \$ENV_VAR"
+    override val customBaseUrlOptional = "Custom Base URL (optional)"
+    override val providerTypeOptional = "API Type (optional: openai, anthropic, openai-compat)"
+    override val saveProviderSettings = "Save Provider"
+    override val refreshOAuth = "Refresh OAuth"
+    override val importCopilotBtn = "Import GitHub Copilot Token"
+    override val availableProvidersCount: (Int) -> String = { "Providers ($it)" }
+    override val statusOAuth = "OAuth"
+    override val statusApiKeySet = "API Key Set"
+    override val statusNotConfigured = "Not configured"
+    override val projectInitAndAgent = "Project & Agent"
+    override val projectNeedsInitMsg = "Project has not been initialized yet (AGENTS.md / context)."
+    override val projectInitializedMsg = "Project is initialized."
+    override val runInitPrompt = "Run Init Prompt"
+    override val markInited = "Mark Inited"
+    override val initAgent = "Init Agent"
+    override val reloadAgent = "Reload Agent"
+    override val autoCompactionEnabled = "Auto-Compaction"
+    override val hostThemeSync = "Host Theme Sync"
+    override val syncPantera = "Pantera"
+    override val syncEmerald = "Emerald"
+    override val editConfigKeyTitle = "Config Key Editor"
+    override val configKeyLabel = "Key (e.g. options.debug)"
+    override val configValueLabel = "JSON Value (true, 120, \"AGENTS.md\")"
+    override val setKey = "Set Key"
+    override val removeKey = "Remove"
+    override val resolvedWorkspaceConfig = "Workspace Config JSON"
+    override val liveSseStreamHeader: (String, Int) -> String = { st, n -> "SSE ($st) · $n events" }
+    override val appSettings = "App Settings"
+    override val permissionRequired = "Permission Required"
+    override val dangerPrefix = "DANGER"
+    override val pathPrefix = "Path"
+    override val deny = "Deny"
+    override val allowSession = "Session"
+    override val allow = "Allow"
+    override val agentQuestion = "Agent Question"
+    override val yes = "Yes"
+    override val no = "No"
+    override val yourAnswer = "Your answer"
+    override val optionalNote = "Optional note"
+    override val submitAnswers = "Submit Answers"
+    override val gpgPinRequired = "GPG PIN Required"
+    override val gpgPassphraseRequired = "GPG Passphrase Required"
+    override val unlock = "Unlock"
+    override val sshPromptDefault: (String) -> String = { "SSH Prompt ($it)" }
+    override val passwordOrPassphrase = "Password / Passphrase"
+    override val confirmYes = "Confirm (Yes)"
+    override val continueAction = "Continue"
+    override val submit = "Submit"
+    override val msgProviderSaved: (String) -> String = { "Provider '$it' saved" }
+    override val msgProviderSaveFailed: (String) -> String = { "Save provider failed: $it" }
+    override val msgConnectionFailed: (String) -> String = { "Connection failed: $it" }
+    override val msgWorkspaceOpened = "Workspace opened"
+    override val msgWorkspaceClosed = "Workspace closed"
+    override val msgSessionRenamed = "Session renamed"
+    override val msgAgentSwitched: (String) -> String = { "Switched agent to $it" }
+    override val msgPermModeChanged: (String) -> String = { "Permission mode: $it" }
+    override val msgAutoApproved = "Auto-approve enabled for this session"
+    override val msgNoteInjected = "Session note injected for next turn"
+    override val msgCompacted = "Session compacted"
+    override val msgCompactionUndone = "Undid latest compaction"
+    override val msgModelUpdated: (String) -> String = { "Model updated: $it" }
+    override val themeLabel = "Theme"
+    override val selectThemeTitle = "Select Theme"
+    override val syncThemeToServer = "Sync to Server"
+    override val slashCommandsTitle = "Commands"
+    override val cmdNewDesc = "Create a new session"
+    override val cmdModelDesc = "Switch active model"
+    override val cmdCompactDesc = "Compact & summarize session context"
+    override val cmdCompactPreviewDesc = "Preview context compaction before applying"
+    override val cmdRestoreDesc = "Undo / restore latest compaction checkpoint"
+    override val cmdPlanDesc = "Toggle Coder / Plan agent mode"
+    override val cmdYoloDesc = "Toggle YOLO permission mode"
+    override val cmdSysadminDesc = "Toggle Sysadmin permission mode"
+    override val cmdAutoApproveDesc = "Auto-approve tool calls in this session"
+    override val cmdNoteDesc = "Inject a context note for the next turn"
+    override val cmdInitDesc = "Run project initialization prompt (AGENTS.md)"
+    override val cmdThemeDesc = "Switch color theme"
+    override val cmdMcpDesc = "Open MCP servers & prompts"
+    override val cmdLspDesc = "Open LSP servers & diagnostics"
+    override val cmdSkillsDesc = "Browse & toggle skills"
+    override val cmdFilesDesc = "View modified files & diffs"
+    override val cmdClearQueueDesc = "Clear queued follow-up prompts"
+    override val cmdCancelDesc = "Cancel active agent run"
+    override val cmdReloadDesc = "Reload agent from server config"
+    override val cmdSkillBadge = "SKILL"
+    override val cmdMcpPromptBadge = "MCP"
+    override val cmdSystemBadge = "SYS"
+}
+
+object ZhCnStrings : AppStrings {
+    override val cancel = "取消"
+    override val save = "保存"
+    override val close = "关闭"
+    override val delete = "删除"
+    override val create = "创建"
+    override val apply = "应用"
+    override val refresh = "刷新"
+    override val retry = "重试"
+    override val edit = "编辑"
+    override val rename = "重命名"
+    override val clear = "清空"
+    override val start = "启动"
+    override val stop = "停止"
+    override val send = "发送"
+    override val copyCode = "复制"
+    override val disconnect = "断开连接"
+    override val connect = "连接"
+    override val connecting = "连接中..."
+    override val language = "界面语言"
+    override val apiClientBadge = "1.0 API"
+    override val connectSubtitle = "Crush 1.0.0 Server HTTP / HTTPS 客户端"
+    override val quickConnect = "快速连接"
+    override val serverUrlLabel = "服务器地址（http:// 或 https://）"
+    override val serverUrlPlaceholder = "http://192.168.1.10:8080"
+    override val savedServers = "已保存服务器"
+    override val newProfile = "新建配置"
+    override val editProfile = "编辑服务器配置"
+    override val displayName = "名称"
+    override val baseUrlLabel = "服务器 URL（HTTP / HTTPS）"
+    override val proxyHeaderName = "反代认证 Header 名称（可选）"
+    override val proxyHeaderValue = "反代认证 Header 值（可选）"
+    override val proxyHeaderPlaceholder = "Bearer <token> 或 Basic <b64>"
+    override val trustSelfSignedTls = "信任自签名 HTTPS 证书"
+    override val trustSelfSignedTlsDesc = "允许私有网络中的自签名 TLS 证书"
+    override val authHeaderBadge = "自定义认证头"
+    override val selfSignedBadge = "自签名 TLS"
+    override val recentPathsCount: (Int) -> String = { "${it}个最近路径" }
+    override val serverStartupHintTitle = "如何启动 Crush 1.0.0 Server"
+    override val serverStartupHintBody = "crush server --host http://0.0.0.0:8080\n请使用局域网或 Tailscale IP 连接（模拟器填 10.0.2.2）。如需 HTTPS/鉴权，可在前端配置 Caddy/Nginx/Tailscale Serve。"
+    override val workspacesAndSessions = "工作区与会话"
+    override val openWorkspace = "打开工作区"
+    override val newWorkspace = "+ 工作区"
+    override val openWorkspaceTitle = "打开 / 创建工作区"
+    override val serverDirPath = "服务器目录路径"
+    override val serverDirPlaceholder = "/home/user/project 或 C:\\Users\\dev\\repo"
+    override val permissionModeLabel = "权限模式"
+    override val advancedOptions = "高级选项"
+    override val hideAdvanced = "收起高级选项"
+    override val customDataDir = "自定义数据目录（可选）"
+    override val enableWorkspaceDebug = "开启工作区调试日志"
+    override val shutdownIdle = "空闲关停"
+    override val apiDocs = "API 文档"
+    override val filterSessionsPlaceholder = "搜索工作区或会话..."
+    override val noWorkspacesHint = "当前服务器暂无打开的工作区，点击「+ 工作区」输入目录路径即可打开。"
+    override val noSessionsInWorkspace = "暂无会话 — 点击 + 新建"
+    override val newSession = "新建会话"
+    override val newSessionTitle = "新建会话"
+    override val sessionTitleOptional = "标题（可选）"
+    override val renameSessionTitle = "重命名会话"
+    override val untitledSession = "未命名会话"
+    override val subSessionOf: (String) -> String = { "子会话 · $it" }
+    override val selectSessionHint = "选择一个会话"
+    override val selectSessionSubhint = "从左侧可折叠工作区列表中点击会话，或直接新建会话开始对话。"
+    override val busyTag = "运行中"
+    override val msgsUnit = "条消息"
+    override val clientsUnit = "客户端"
+    override val closeWorkspace = "关闭工作区"
+    override val tabChat = "对话"
+    override val tabFiles = "文件"
+    override val tabTools = "扩展"
+    override val tabConfig = "设置"
+    override val readyToCrush = "准备就绪"
+    override val readyToCrushHint = "在下方输入提示词开始编程，或切换 ! Shell 模式在服务端直接执行命令。"
+    override val configureProviderModel = "配置模型与 Provider"
+    override val selectModel = "选择模型"
+    override val agentCoder = "编程"
+    override val agentPlan = "规划"
+    override val permPrefix = "权限"
+    override val todosLabel = "任务"
+    override val jobsLabel = "后台"
+    override val autoApproveSession = "本会话自动批准权限"
+    override val addSessionNote = "添加会话备注 (Note)"
+    override val compactContext = "压缩上下文..."
+    override val undoCompaction = "撤销上次压缩"
+    override val reloadAgentConfig = "重载 Agent 配置"
+    override val shellModePlaceholder = "! 在服务端执行 Shell 命令..."
+    override val queueFollowUpPlaceholder = "排队发送后续指令..."
+    override val askCrushPlaceholder = "向 Crush 提问或下达编程任务..."
+    override val runningShell = "正在执行 Shell 命令..."
+    override val crushWorking = "Crush 正在处理..."
+    override val queuedPrefix: (Int) -> String = { "待发队列 ($it):" }
+    override val compactionPreviewTitle: (Int, Int, Long) -> String = { r, k, t -> "压缩预览（替换 $r 条，保留 $k 条，约 ${t} tok）" }
+    override val acceptCompaction = "确认压缩"
+    override val discard = "放弃"
+    override val compactDialogTitle = "压缩会话上下文"
+    override val compactDialogDesc = "将早期历史对话总结压缩，释放上下文窗口。"
+    override val compactInstructionsLabel = "保留重点说明（可选）"
+    override val preview = "预览"
+    override val compactNow = "立即压缩"
+    override val sessionNoteLabel = "注入下一轮对话的上下文备注"
+    override val injectNote = "注入备注"
+    override val thinkingLabel = "思考过程"
+    override val thoughtForSeconds: (Long) -> String = { "已思考 ${it}秒" }
+    override val compactedSummary = "上下文摘要"
+    override val subAgentLabel = "子代理"
+    override val failedTag = "失败"
+    override val doneTag = "完成"
+    override val runningTag = "运行中"
+    override val okTag = "完成"
+    override val errorTag = "错误"
+    override val exitCodeLabel: (Int) -> String = { "退出码 $it" }
+    override val activeSessionTodos: (Int, Int) -> String = { d, t -> "当前任务清单 ($d/$t)" }
+    override val filesAndDiffs = "文件与 Diff"
+    override val hostEditorContext = "宿主编辑器上下文"
+    override val noHostContextHint = "未同步活动文件（点击设置）"
+    override val sessionFileChanges: (Int) -> String = { "会话文件变更 ($it)" }
+    override val noFileChanges = "当前会话暂无文件修改记录。"
+    override val trackedReadFiles: (Int) -> String = { "已追踪读取文件 ($it)" }
+    override val noTrackedFiles = "FileTracker 暂无已读文件记录。"
+    override val syncHostContextTitle = "同步宿主编辑器上下文"
+    override val activeFilePath = "当前活动文件路径"
+    override val lineNumberLabel = "光标行号（从 1 开始）"
+    override val openFilesLabel = "已打开文件列表（每行一个）"
+    override val sync = "同步"
+    override val diffVersionsLabel: (Long, Long) -> String = { a, b -> "Diff v$a → v$b" }
+    override val latestFullFile = "完整文件"
+    override val versionsCount: (Int) -> String = { "${it}个版本" }
+    override val extensions = "扩展与工具"
+    override val mcpTab = "MCP"
+    override val lspTab = "LSP"
+    override val skillsTab = "技能"
+    override val enableDockerMcp = "启用 Docker"
+    override val disableDocker = "停用 Docker"
+    override val readUri = "读取 URI"
+    override val pendingMcpAuth = "待授权 MCP"
+    override val authorize = "去授权"
+    override val mcpServersCount: (Int) -> String = { "MCP 服务 ($it)" }
+    override val noMcpConfigured = "当前工作区未配置 MCP 服务。"
+    override val mcpPromptsCount: (Int) -> String = { "MCP 提示词 ($it)" }
+    override val insertIntoChat = "插入对话"
+    override val noArgsRequired = "无需参数。"
+    override val readMcpResource = "读取 MCP 资源"
+    override val mcpServerName = "MCP 服务名称"
+    override val resourceUri = "资源 URI"
+    override val readAction = "读取"
+    override val mcpResourceContents = "MCP 资源内容"
+    override val startLspPathLabel = "按文件路径启动 LSP"
+    override val stopAllLsps = "停止全部 LSP"
+    override val noLspActive = "当前工作区无活跃 LSP 服务。"
+    override val noDiagnostics = "暂无诊断信息。"
+    override val noSkillsDiscovered = "当前工作区未发现 Skills。"
+    override val viewSkillMd = "查看 SKILL.md"
+    override val invokeSkill = "调用"
+    override val skillDiscoveryErrors = "Skill 加载错误"
+    override val modelsAndConfig = "模型与配置"
+    override val modelsTab = "模型"
+    override val providersTab = "Provider"
+    override val configTab = "配置"
+    override val eventsTab = "事件"
+    override val currentAssignment = "当前模型分配"
+    override val sessionModelLabel = "当前会话"
+    override val inheritsLarge = "（继承大槽位模型）"
+    override val largeModelLabel = "大槽位 (Large)"
+    override val smallModelLabel = "小槽位 (Small)"
+    override val unsetLabel = "未设置"
+    override val pinToSession = "仅当前会话"
+    override val defaultLarge = "默认 Large"
+    override val defaultSmall = "默认 Small"
+    override val workspaceScope = "当前工作区"
+    override val globalScope = "全局配置"
+    override val searchModelPlaceholder = "搜索 Provider 或模型名称..."
+    override val selectModelTitle: (String) -> String = { "配置 $it" }
+    override val reasoningEffort = "推理强度 (Effort)"
+    override val enableThinkingMode = "开启深度思考 (Thinking)"
+    override val maxTokensOptional = "最大输出 Token（可选）"
+    override val setProviderKeyTitle = "Provider 凭据与端点配置"
+    override val providerIdLabel = "Provider ID（如 anthropic, openai, gemini）"
+    override val apiKeyLabel = "API Key 或 \$环境变量"
+    override val customBaseUrlOptional = "自定义 Base URL（可选）"
+    override val providerTypeOptional = "接口类型（可选：openai / anthropic / openai-compat）"
+    override val saveProviderSettings = "保存 Provider 设置"
+    override val refreshOAuth = "刷新 OAuth"
+    override val importCopilotBtn = "导入服务器 GitHub Copilot 凭据"
+    override val availableProvidersCount: (Int) -> String = { "可用 Provider ($it)" }
+    override val statusOAuth = "已 OAuth 登录"
+    override val statusApiKeySet = "已配置 Key"
+    override val statusNotConfigured = "未配置"
+    override val projectInitAndAgent = "项目初始化与 Agent"
+    override val projectNeedsInitMsg = "项目尚未初始化（AGENTS.md / 上下文）。"
+    override val projectInitializedMsg = "项目已完成初始化。"
+    override val runInitPrompt = "执行初始化提示词"
+    override val markInited = "标记已初始化"
+    override val initAgent = "初始化 Agent"
+    override val reloadAgent = "重载 Agent"
+    override val autoCompactionEnabled = "自动压缩上下文"
+    override val hostThemeSync = "同步宿主主题"
+    override val syncPantera = "Pantera 暗紫"
+    override val syncEmerald = "翡翠青绿"
+    override val editConfigKeyTitle = "原始配置键值编辑"
+    override val configKeyLabel = "配置键（如 options.debug）"
+    override val configValueLabel = "JSON 值（如 true、120、\"AGENTS.md\"）"
+    override val setKey = "写入配置"
+    override val removeKey = "删除键"
+    override val resolvedWorkspaceConfig = "工作区生效配置 JSON"
+    override val liveSseStreamHeader: (String, Int) -> String = { st, n -> "实时 SSE（$st）· $n 条事件" }
+    override val appSettings = "客户端设置"
+    override val permissionRequired = "需要权限批准"
+    override val dangerPrefix = "高危操作"
+    override val pathPrefix = "路径"
+    override val deny = "拒绝"
+    override val allowSession = "本会话允许"
+    override val allow = "允许一次"
+    override val agentQuestion = "Agent 提问"
+    override val yes = "是"
+    override val no = "否"
+    override val yourAnswer = "请输入回答"
+    override val optionalNote = "附加说明（可选）"
+    override val submitAnswers = "提交回答"
+    override val gpgPinRequired = "需要 GPG PIN"
+    override val gpgPassphraseRequired = "需要 GPG 密钥口令"
+    override val unlock = "解锁"
+    override val sshPromptDefault: (String) -> String = { "SSH 认证提示 ($it)" }
+    override val passwordOrPassphrase = "密码 / 密钥口令"
+    override val confirmYes = "确认 (是)"
+    override val continueAction = "继续"
+    override val submit = "提交"
+    override val msgProviderSaved: (String) -> String = { "已保存 Provider「$it」设置" }
+    override val msgProviderSaveFailed: (String) -> String = { "保存 Provider 设置失败：$it" }
+    override val msgConnectionFailed: (String) -> String = { "连接失败：$it" }
+    override val msgWorkspaceOpened = "工作区已打开"
+    override val msgWorkspaceClosed = "工作区已关闭"
+    override val msgSessionRenamed = "会话已重命名"
+    override val msgAgentSwitched: (String) -> String = { "已切换主 Agent 为 $it" }
+    override val msgPermModeChanged: (String) -> String = { "权限模式已切换为 $it" }
+    override val msgAutoApproved = "已开启当前会话自动批准"
+    override val msgNoteInjected = "已为下一轮对话注入备注"
+    override val msgCompacted = "上下文压缩完成"
+    override val msgCompactionUndone = "已撤销最近一次压缩"
+    override val msgModelUpdated: (String) -> String = { "模型已更新：$it" }
+    override val themeLabel = "外观主题"
+    override val selectThemeTitle = "选择主题"
+    override val syncThemeToServer = "同步主题到服务端"
+    override val slashCommandsTitle = "快捷命令"
+    override val cmdNewDesc = "新建一个会话"
+    override val cmdModelDesc = "切换当前模型"
+    override val cmdCompactDesc = "立即压缩并总结会话上下文"
+    override val cmdCompactPreviewDesc = "先预览压缩结果再决定是否应用"
+    override val cmdRestoreDesc = "撤销并恢复最近一次上下文压缩"
+    override val cmdPlanDesc = "切换 编程(Coder) / 规划(Plan) 模式"
+    override val cmdYoloDesc = "切换 YOLO 免确认权限模式"
+    override val cmdSysadminDesc = "切换 Sysadmin 高级权限模式"
+    override val cmdAutoApproveDesc = "本会话自动批准后续工具调用"
+    override val cmdNoteDesc = "向下一轮对话注入上下文备注"
+    override val cmdInitDesc = "运行项目初始化提示词（AGENTS.md）"
+    override val cmdThemeDesc = "切换应用配色主题"
+    override val cmdMcpDesc = "管理 MCP 服务与提示词"
+    override val cmdLspDesc = "查看 LSP 语言服务与诊断"
+    override val cmdSkillsDesc = "浏览与开关 Skills 技能"
+    override val cmdFilesDesc = "查看会话文件变更与 Diff"
+    override val cmdClearQueueDesc = "清空待发送消息队列"
+    override val cmdCancelDesc = "取消当前正在运行的任务"
+    override val cmdReloadDesc = "从服务端配置重载 Agent"
+    override val cmdSkillBadge = "技能"
+    override val cmdMcpPromptBadge = "MCP"
+    override val cmdSystemBadge = "系统"
+}
+
+fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
+    AppLanguage.EN -> EnStrings
+    AppLanguage.ZH_CN -> ZhCnStrings
+}
+
+val LocalStrings = staticCompositionLocalOf<AppStrings> { EnStrings }
