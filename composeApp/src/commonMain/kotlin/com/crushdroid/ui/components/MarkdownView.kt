@@ -467,74 +467,52 @@ private fun MarkdownTableView(
     val fonts = LocalCrushFonts.current
     val styles = LocalCrushTextStyles.current
     val colCount = table.headers.size
+    if (colCount == 0) return
 
-    val colWidths = remember(table) {
+    val naturalWidths = remember(table) {
         List(colCount) { col ->
             val maxUnits = maxOf(
                 visualCharUnits(table.headers[col]),
                 table.rows.maxOfOrNull { visualCharUnits(it.getOrElse(col) { "" }) } ?: 4,
             )
-            ((maxUnits * 8.4f) + 22f).coerceIn(72f, 248f).dp
+            ((maxUnits * 8.4f) + 22f).coerceIn(72f, 248f)
         }
     }
-    val totalWidth = colWidths.fold(0.dp) { acc, w -> acc + w } + ((colCount - 1).coerceAtLeast(0)).dp
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(3.dp))
-            .background(palette.bgLeastVisible)
-            .border(1.dp, palette.separator, RoundedCornerShape(3.dp))
-            .horizontalScroll(rememberScrollState()),
-    ) {
-        Column {
-            // Header Row
-            Row(
-                modifier = Modifier
-                    .background(palette.bgLessVisible)
-                    .height(IntrinsicSize.Min),
-            ) {
-                table.headers.forEachIndexed { col, cellText ->
-                    val align = when (table.alignments.getOrElse(col) { TableAlign.LEFT }) {
-                        TableAlign.CENTER -> TextAlign.Center
-                        TableAlign.RIGHT -> TextAlign.End
-                        TableAlign.LEFT -> TextAlign.Start
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(colWidths[col])
-                            .fillMaxHeight()
-                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                        contentAlignment = when (align) {
-                            TextAlign.Center -> Alignment.Center
-                            TextAlign.End -> Alignment.CenterEnd
-                            else -> Alignment.CenterStart
-                        },
-                    ) {
-                        Text(
-                            text = parseInlineMarkdown(cellText, fonts.mono, palette.bgMostVisible, palette.accent, palette.info),
-                            style = styles.tableHeader,
-                            color = palette.fgBase,
-                            textAlign = align,
-                        )
-                    }
-                    if (col < colCount - 1) {
-                        Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.separator))
-                    }
-                }
-            }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val dividerTotalDp = (colCount - 1).coerceAtLeast(0).toFloat()
+        val availContentWidth = (maxWidth.value - 2f - dividerTotalDp).coerceAtLeast(120f)
+        val naturalSum = naturalWidths.sum().coerceAtLeast(1f)
 
-            Box(modifier = Modifier.width(totalWidth).height(1.dp).background(palette.primary.copy(alpha = 0.55f)))
+        // When table is narrower than available width, proportionally expand columns to fill 100% cleanly!
+        // When wider, preserve crisp natural column widths with horizontal scrolling.
+        val colWidths = if (naturalSum < availContentWidth) {
+            val scale = availContentWidth / naturalSum
+            naturalWidths.map { (it * scale).dp }
+        } else {
+            naturalWidths.map { it.dp }
+        }
+        val totalWidth = colWidths.fold(0.dp) { acc, w -> acc + w } + dividerTotalDp.dp
 
-            // Body Rows
-            table.rows.forEachIndexed { rowIdx, rowCells ->
-                val rowBg = if (rowIdx % 2 == 0) palette.bgBase else palette.bgLeastVisible
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(3.dp))
+                .background(palette.bgLeastVisible)
+                .border(1.dp, palette.separator, RoundedCornerShape(3.dp))
+                .then(
+                    if (naturalSum >= availContentWidth) Modifier.horizontalScroll(rememberScrollState())
+                    else Modifier,
+                ),
+        ) {
+            Column {
+                // Header Row
                 Row(
                     modifier = Modifier
-                        .background(rowBg)
+                        .background(palette.bgLessVisible)
                         .height(IntrinsicSize.Min),
                 ) {
-                    rowCells.forEachIndexed { col, cellText ->
+                    table.headers.forEachIndexed { col, cellText ->
                         val align = when (table.alignments.getOrElse(col) { TableAlign.LEFT }) {
                             TableAlign.CENTER -> TextAlign.Center
                             TableAlign.RIGHT -> TextAlign.End
@@ -544,7 +522,7 @@ private fun MarkdownTableView(
                             modifier = Modifier
                                 .width(colWidths[col])
                                 .fillMaxHeight()
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
                             contentAlignment = when (align) {
                                 TextAlign.Center -> Alignment.Center
                                 TextAlign.End -> Alignment.CenterEnd
@@ -553,18 +531,59 @@ private fun MarkdownTableView(
                         ) {
                             Text(
                                 text = parseInlineMarkdown(cellText, fonts.mono, palette.bgMostVisible, palette.accent, palette.info),
-                                style = styles.tableCell,
-                                color = textColor,
+                                style = styles.tableHeader,
+                                color = palette.fgBase,
                                 textAlign = align,
                             )
                         }
                         if (col < colCount - 1) {
-                            Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.separator.copy(alpha = 0.65f)))
+                            Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.separator))
                         }
                     }
                 }
-                if (rowIdx < table.rows.lastIndex) {
-                    Box(modifier = Modifier.width(totalWidth).height(1.dp).background(palette.separator.copy(alpha = 0.5f)))
+
+                Box(modifier = Modifier.width(totalWidth).height(1.dp).background(palette.primary.copy(alpha = 0.55f)))
+
+                // Body Rows
+                table.rows.forEachIndexed { rowIdx, rowCells ->
+                    val rowBg = if (rowIdx % 2 == 0) palette.bgBase else palette.bgLeastVisible
+                    Row(
+                        modifier = Modifier
+                            .background(rowBg)
+                            .height(IntrinsicSize.Min),
+                    ) {
+                        rowCells.forEachIndexed { col, cellText ->
+                            val align = when (table.alignments.getOrElse(col) { TableAlign.LEFT }) {
+                                TableAlign.CENTER -> TextAlign.Center
+                                TableAlign.RIGHT -> TextAlign.End
+                                TableAlign.LEFT -> TextAlign.Start
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(colWidths[col])
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                contentAlignment = when (align) {
+                                    TextAlign.Center -> Alignment.Center
+                                    TextAlign.End -> Alignment.CenterEnd
+                                    else -> Alignment.CenterStart
+                                },
+                            ) {
+                                Text(
+                                    text = parseInlineMarkdown(cellText, fonts.mono, palette.bgMostVisible, palette.accent, palette.info),
+                                    style = styles.tableCell,
+                                    color = textColor,
+                                    textAlign = align,
+                                )
+                            }
+                            if (col < colCount - 1) {
+                                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.separator.copy(alpha = 0.65f)))
+                            }
+                        }
+                    }
+                    if (rowIdx < table.rows.lastIndex) {
+                        Box(modifier = Modifier.width(totalWidth).height(1.dp).background(palette.separator.copy(alpha = 0.5f)))
+                    }
                 }
             }
         }
@@ -585,6 +604,11 @@ fun CodeBlockView(
     code: String,
     language: String = "",
     modifier: Modifier = Modifier,
+    startLineNumber: Int = 1,
+    showLineNumbers: Boolean? = null,
+    headerTitle: String? = null,
+    footerNote: String? = null,
+    isError: Boolean = false,
 ) {
     val palette = LocalCrushPalette.current
     val styles = LocalCrushTextStyles.current
@@ -598,28 +622,50 @@ fun CodeBlockView(
     }
 
     val lines = remember(code) { code.split('\n') }
-    val showLineNumbers = lines.size >= 3
+    val displayLineNumbers = showLineNumbers ?: (lines.size >= 3)
+    val highlighted = remember(code, language, palette) {
+        SyntaxHighlighter.highlight(code, language, palette)
+    }
+    val borderColor = if (isError) palette.destructive.copy(alpha = 0.55f) else palette.separator
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(3.dp))
             .background(palette.bgLeastVisible)
-            .border(1.dp, palette.separator, RoundedCornerShape(3.dp)),
+            .border(1.dp, borderColor, RoundedCornerShape(3.dp)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.bgLessVisible.copy(alpha = 0.72f))
+                .background(
+                    if (isError) palette.destructive.copy(alpha = 0.12f)
+                    else palette.bgLessVisible.copy(alpha = 0.72f),
+                )
                 .padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = language.ifBlank { "code" }.uppercase(),
-                style = styles.badge,
-                color = palette.fgMoreSubtle,
-            )
+            if (!headerTitle.isNullOrBlank()) {
+                Text(
+                    text = headerTitle,
+                    style = styles.metaFooter,
+                    color = palette.fgSubtle,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            val langLabel = language.ifBlank { if (headerTitle.isNullOrBlank()) "code" else "" }.uppercase()
+            if (langLabel.isNotBlank()) {
+                Text(
+                    text = langLabel,
+                    style = styles.badge,
+                    color = if (isError) palette.destructive else palette.fgMoreSubtle,
+                    modifier = if (headerTitle.isNullOrBlank()) Modifier.weight(1f) else Modifier,
+                )
+            } else if (headerTitle.isNullOrBlank()) {
+                Spacer(Modifier.weight(1f))
+            }
             IconButton(
                 onClick = {
                     copyToClipboard(code)
@@ -642,10 +688,11 @@ fun CodeBlockView(
                     .horizontalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
             ) {
-                if (showLineNumbers) {
-                    val gutterText = remember(lines.size) {
-                        val width = lines.size.toString().length.coerceAtLeast(2)
-                        (1..lines.size).joinToString("\n") { it.toString().padStart(width) }
+                if (displayLineNumbers) {
+                    val gutterText = remember(lines.size, startLineNumber) {
+                        val lastNum = startLineNumber + lines.size - 1
+                        val width = lastNum.toString().length.coerceAtLeast(2)
+                        (startLineNumber..lastNum).joinToString("\n") { it.toString().padStart(width) }
                     }
                     Text(
                         text = gutterText,
@@ -655,15 +702,24 @@ fun CodeBlockView(
                     )
                 }
                 Text(
-                    text = code,
+                    text = highlighted,
                     style = styles.codeBlock,
-                    color = palette.fgBase,
+                    color = if (isError) palette.destructive else palette.fgBase,
                     modifier = Modifier.padding(
-                        start = if (showLineNumbers) 0.dp else 9.dp,
+                        start = if (displayLineNumbers) 0.dp else 9.dp,
                         end = 10.dp,
                     ),
                 )
             }
+        }
+        if (!footerNote.isNullOrBlank()) {
+            HorizontalDivider(color = palette.separator.copy(alpha = 0.6f), thickness = 1.dp)
+            Text(
+                text = footerNote,
+                style = styles.metaFooter,
+                color = palette.fgMoreSubtle,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            )
         }
     }
 }

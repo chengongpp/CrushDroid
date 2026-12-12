@@ -10,14 +10,17 @@ import com.crushdroid.platform.decodeBase64
 import com.crushdroid.platform.detectDefaultLanguageCode
 import com.crushdroid.platform.encodeBase64
 import com.crushdroid.platform.generateUuidV4
+import com.crushdroid.platform.ioDispatcher
 import com.crushdroid.ui.theme.CrushThemes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,8 +75,10 @@ data class CrushUiState(
     val screen: AppScreen = AppScreen.CONNECT,
     val language: AppLanguage = AppLanguage.EN,
     val selectedThemeId: String = CrushThemes.DEFAULT_ID,
-    // On compact screens (<600dp): false = Workspace-Session tree, true = Session workspace view
+    // Compact screens (<600dp): false = Workspace-Session tree, true = Session view
     val mobileShowingDetail: Boolean = false,
+    // Wide screens (>=600dp): allows collapsing the left Workspace-Session sidebar
+    val sidebarCollapsed: Boolean = false,
     val workspaceTab: WorkspaceTab = WorkspaceTab.CHAT,
     // Connection & Profiles
     val profiles: List<ConnectionProfile> = emptyList(),
@@ -97,6 +102,7 @@ data class CrushUiState(
     // SSE & Presence
     val sseStatus: SseStatus = SseStatus.DISCONNECTED,
     val sseStatusDetail: String = "",
+    val ssePausedInBackground: Boolean = false,
     val clientSessions: Map<String, String> = emptyMap(),
     // Active Session & Agent
     val activeSessionId: String? = null,
@@ -160,12 +166,29 @@ data class CrushUiState(
 }
 
 class CrushStore {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            val detail = throwable.message?.takeIf { it.isNotBlank() } ?: throwable::class.simpleName ?: "Unknown error"
+            appendLog("error", "uncaught", detail)
+            showError(detail)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + exceptionHandler)
     private val profileRepo = ProfileRepository(createSettingsStorage())
 
     private var api: CrushApiClient? = null
     private var sseClient: CrushSseClient? = null
     private var sseJob: Job? = null
+    private var bgPauseJob: Job? = null
+    private var bannerAutoDismissJob: Job? = null
+    private var isAppInForeground: Boolean = true
+
+    // Coalescing buffers for high-frequency SSE token streaming (~12.5 FPS max UI flush for battery savings)
+    private val streamBufferLock = Any()
+    private val pendingMsgUpdates = LinkedHashMap<String, Message>()
+    private val pendingToolProgress = LinkedHashMap<String, String>()
+    private var streamFlushJob: Job? = null
 
     private val initialLang: AppLanguage = AppLanguage.fromCode(
         profileRepo.getLanguageCode() ?: detectDefaultLanguageCode(),
@@ -186,6 +209,57 @@ class CrushStore {
     val currentApiBaseUrl: String get() = api?.baseUrl ?: ""
     val currentDocsUrl: String get() = api?.config?.docsUrl ?: ""
 
+    // =========================================================================
+    // Lifecycle (Battery Optimization: pause SSE after 15s in background)
+    // =========================================================================
+
+    fun onAppBackground() {
+        isAppInForeground = false
+        bgPauseJob?.cancel()
+        val activeWs = _state.value.activeWorkspace ?: return
+        bgPauseJob = scope.launch {
+            // Grace window so quick switches (file picker / 2FA / notification) keep stream alive
+            delay(15_000L)
+            if (!isAppInForeground && _state.value.activeWorkspace?.id == activeWs.id) {
+                sseJob?.cancel()
+                sseJob = null
+                _state.update {
+                    it.copy(
+                        sseStatus = SseStatus.DISCONNECTED,
+                        ssePausedInBackground = true,
+                        sseStatusDetail = str.ssePausedBackground,
+                    )
+                }
+                appendLog("sse", "paused", "Paused SSE in background to save battery")
+            }
+        }
+    }
+
+    fun onAppForeground() {
+        isAppInForeground = true
+        bgPauseJob?.cancel()
+        bgPauseJob = null
+        val ws = _state.value.activeWorkspace ?: return
+        val needsResume = _state.value.ssePausedInBackground ||
+            sseJob == null ||
+            sseJob?.isActive != true ||
+            _state.value.sseStatus == SseStatus.DISCONNECTED
+        if (needsResume) {
+            _state.update { it.copy(ssePausedInBackground = false) }
+            startSseLoop(ws.id, ws.path)
+        }
+    }
+
+    fun reconnectSseNow() {
+        val ws = _state.value.activeWorkspace ?: return
+        _state.update { it.copy(ssePausedInBackground = false) }
+        startSseLoop(ws.id, ws.path)
+    }
+
+    // =========================================================================
+    // UI Controls & Preferences
+    // =========================================================================
+
     fun setLanguage(lang: AppLanguage) {
         profileRepo.setLanguageCode(lang.code)
         _state.update { it.copy(language = lang) }
@@ -198,7 +272,6 @@ class CrushStore {
 
     fun setThemePreset(themeId: String) {
         profileRepo.setThemeId(themeId)
-        // Clear hostTheme override locally so chosen client theme takes immediate visual effect
         _state.update { it.copy(selectedThemeId = themeId, hostTheme = null) }
     }
 
@@ -207,25 +280,40 @@ class CrushStore {
         updateHostTheme(CrushThemes.toHostTheme(preset))
     }
 
+    fun toggleSidebarCollapsed() {
+        _state.update { it.copy(sidebarCollapsed = !it.sidebarCollapsed) }
+    }
+
     fun showMobileTree() {
         _state.update { it.copy(mobileShowingDetail = false) }
     }
 
     fun clearBanner() {
+        bannerAutoDismissJob?.cancel()
+        bannerAutoDismissJob = null
         _state.update { it.copy(bannerMessage = null) }
     }
 
     private fun showInfo(msg: String) {
-        _state.update { it.copy(bannerMessage = msg, bannerIsError = false) }
+        showBanner(msg = msg, isError = false, durationMs = 2_800L)
     }
 
     private fun showError(msg: String) {
-        _state.update { it.copy(bannerMessage = msg, bannerIsError = true) }
+        showBanner(msg = msg, isError = true, durationMs = 5_000L)
+    }
+
+    private fun showBanner(msg: String, isError: Boolean, durationMs: Long) {
+        bannerAutoDismissJob?.cancel()
+        _state.update { it.copy(bannerMessage = msg, bannerIsError = isError) }
+        bannerAutoDismissJob = scope.launch {
+            delay(durationMs)
+            _state.update { s -> if (s.bannerMessage == msg) s.copy(bannerMessage = null) else s }
+        }
     }
 
     private fun appendLog(type: String, kind: String, summary: String) {
         _state.update { s ->
-            val next = (listOf(EventLogEntry(currentTimeMillis(), type, kind, summary)) + s.eventLog).take(250)
+            val next = (listOf(EventLogEntry(currentTimeMillis(), type, kind, summary)) + s.eventLog).take(200)
             s.copy(eventLog = next)
         }
     }
@@ -296,6 +384,47 @@ class CrushStore {
     }
 
     // =========================================================================
+    // Agent Coordinator Auto-Initialization Helper
+    // =========================================================================
+
+    private fun isAgentNotInitializedError(t: Throwable): Boolean {
+        val msg = t.message?.lowercase().orEmpty()
+        return (t is CrushApiException && t.statusCode == 400 && msg.contains("not initialized")) ||
+            msg.contains("agent coordinator not initialized")
+    }
+
+    /**
+     * Ensures the workspace's interactive AgentCoordinator is initialized on Crush 1.0.0 Server
+     * using the server's saved Providers & Models configuration. Safe & idempotent.
+     */
+    private suspend fun ensureAgentInitialized(client: CrushApiClient, workspaceId: String): Boolean {
+        val res = runCatching { client.initAgent(workspaceId, interactive = true) }
+        if (res.isSuccess) {
+            runCatching { client.getAgentInfo(workspaceId) }.onSuccess { info ->
+                _state.update { it.copy(agentInfo = info) }
+            }
+            return true
+        }
+        return false
+    }
+
+    private suspend fun <T> withAutoAgentInitRetry(
+        client: CrushApiClient,
+        workspaceId: String,
+        block: suspend () -> T,
+    ): T {
+        return try {
+            block()
+        } catch (e: Exception) {
+            if (isAgentNotInitializedError(e) && ensureAgentInitialized(client, workspaceId)) {
+                block()
+            } else {
+                throw e
+            }
+        }
+    }
+
+    // =========================================================================
     // Server Connection & Unified Workspace-Session Tree Loading
     // =========================================================================
 
@@ -315,8 +444,6 @@ class CrushStore {
                 val workspaces = newApi.listWorkspaces()
                 val srvCfg = runCatching { newApi.serverConfig() }.getOrNull()
                 val srvCfgRaw = runCatching { newApi.serverConfigRaw() }.getOrNull()
-
-                // Fetch sessions for all open workspaces in parallel so the collapsible tree is populated immediately!
                 val sessionsMap = fetchAllWorkspaceSessions(newApi, workspaces)
 
                 api = newApi
@@ -339,9 +466,10 @@ class CrushStore {
                     )
                 }
                 appendLog("system", "connected", "${cfg.normalizedBaseUrl} (${ver.version})")
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 _state.update { it.copy(isConnecting = false) }
-                showError(str.msgConnectionFailed(e.message ?: e::class.simpleName.orEmpty()))
+                showError(str.msgConnectionFailed(t.message ?: t::class.simpleName.orEmpty()))
             }
         }
     }
@@ -377,15 +505,23 @@ class CrushStore {
     }
 
     private suspend fun disconnectInternal(retire: Boolean) {
+        bgPauseJob?.cancel()
+        bgPauseJob = null
+        streamFlushJob?.cancel()
+        streamFlushJob = null
         sseJob?.cancel()
         sseJob = null
+        synchronized(streamBufferLock) {
+            pendingMsgUpdates.clear()
+            pendingToolProgress.clear()
+        }
         val oldApi = api
         api = null
         sseClient = null
         if (retire && oldApi != null) {
             runCatching { oldApi.retireClient() }
         }
-        oldApi?.close()
+        runCatching { oldApi?.close() }
     }
 
     fun refreshWorkspaceTree() {
@@ -459,6 +595,9 @@ class CrushStore {
                     ),
                 )
                 rememberWorkspacePath(ws.path.ifBlank { path.trim() })
+                // Immediately initialize the workspace's interactive AgentCoordinator from saved config!
+                ensureAgentInitialized(client, ws.id)
+
                 val sessions = runCatching { client.listSessions(ws.id) }
                     .getOrDefault(emptyList())
                     .sortedByDescending { it.updatedAt }
@@ -477,17 +616,14 @@ class CrushStore {
                 if (enterImmediately) {
                     activateWorkspaceAndSession(ws, sessions.firstOrNull()?.id)
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 _state.update { it.copy(isLoading = false) }
-                showError("Open workspace failed: ${e.message}")
+                showError("Open workspace failed: ${t.message}")
             }
         }
     }
 
-    /**
-     * Clicking any session (or workspace header -> enter) in the unified tree
-     * seamlessly attaches to that workspace and opens the target session.
-     */
     fun openSessionInWorkspace(workspace: Workspace, sessionId: String) {
         scope.launch {
             if (_state.value.activeWorkspace?.id == workspace.id) {
@@ -513,6 +649,8 @@ class CrushStore {
     fun createSessionInWorkspace(workspace: Workspace, title: String = "") {
         val client = api ?: return
         scope.launch {
+            // Ensure agent coordinator is initialized using saved providers/models before or during session creation!
+            ensureAgentInitialized(client, workspace.id)
             runCatching { client.createSession(workspace.id, title.trim()) }
                 .onSuccess { created ->
                     _state.update { s ->
@@ -570,7 +708,6 @@ class CrushStore {
         val client = api ?: return
         _state.update { it.copy(isLoading = true) }
 
-        // Ensure our client_id claims this workspace (server deduplicates by path)
         val attached = runCatching {
             client.createWorkspace(
                 CreateWorkspaceRequest(
@@ -582,6 +719,9 @@ class CrushStore {
                 ),
             )
         }.getOrElse { workspace }
+
+        // CRITICAL: Initialize the interactive AgentCoordinator immediately so saved providers & models take effect!
+        ensureAgentInitialized(client, attached.id)
 
         _state.update { s ->
             s.copy(
@@ -602,7 +742,6 @@ class CrushStore {
             )
         }
 
-        // Start SSE stream before current-session registration
         startSseLoop(attached.id, attached.path)
 
         scope.launch { refreshWorkspaceMeta(attached.id) }
@@ -625,57 +764,128 @@ class CrushStore {
         }
     }
 
+    // =========================================================================
+    // Resilient SSE Subscription & Streaming Event Coalescer
+    // =========================================================================
+
     private fun startSseLoop(workspaceId: String, workspacePath: String) {
         sseJob?.cancel()
         val sse = sseClient ?: return
         sseJob = scope.launch {
-            sse.streamWorkspaceEvents(workspaceId).collect { signal ->
-                when (signal) {
-                    SseStreamSignal.Connecting -> {
-                        _state.update { it.copy(sseStatus = SseStatus.CONNECTING, sseStatusDetail = "Connecting...") }
-                    }
-                    SseStreamSignal.Connected -> {
-                        _state.update { it.copy(sseStatus = SseStatus.CONNECTED, sseStatusDetail = "Live") }
-                        appendLog("sse", "connected", "Subscribed to workspace $workspaceId")
-                        val sid = _state.value.activeSessionId
-                        if (sid != null) {
-                            runCatching { api?.setCurrentSession(workspaceId, sid) }
-                            refreshMessagesAndSession(workspaceId, sid)
-                        }
-                        refreshSessionsForWorkspace(workspaceId)
-                    }
-                    is SseStreamSignal.Disconnected -> {
-                        _state.update {
-                            it.copy(
-                                sseStatus = SseStatus.DISCONNECTED,
-                                sseStatusDetail = "${signal.reason} (${signal.retryingInMs}ms)",
-                            )
-                        }
-                    }
-                    SseStreamSignal.WorkspaceNotFound -> {
-                        appendLog("sse", "404", "Workspace reaped — re-opening $workspacePath")
-                        val prevMainAgent = _state.value.activeMainAgent
-                        val client = api ?: return@collect
-                        runCatching {
-                            client.createWorkspace(
-                                CreateWorkspaceRequest(
-                                    path = workspacePath,
-                                    clientId = client.clientId,
-                                    permissionMode = _state.value.permissionMode,
-                                ),
-                            )
-                        }.onSuccess { recovered ->
-                            if (prevMainAgent == "plan") {
-                                runCatching { client.setMainAgent(recovered.id, "plan") }
+            try {
+                sse.streamWorkspaceEvents(workspaceId).collect { signal ->
+                    when (signal) {
+                        SseStreamSignal.Connecting -> {
+                            _state.update {
+                                it.copy(
+                                    sseStatus = SseStatus.CONNECTING,
+                                    ssePausedInBackground = false,
+                                    sseStatusDetail = "Connecting...",
+                                )
                             }
-                            activateWorkspaceAndSession(recovered, _state.value.activeSessionId)
-                        }.onFailure { e ->
-                            showError("Workspace recovery failed: ${e.message}")
+                        }
+                        SseStreamSignal.Connected -> {
+                            _state.update {
+                                it.copy(
+                                    sseStatus = SseStatus.CONNECTED,
+                                    ssePausedInBackground = false,
+                                    sseStatusDetail = "Live",
+                                )
+                            }
+                            appendLog("sse", "connected", "Subscribed to workspace $workspaceId")
+                            val sid = _state.value.activeSessionId
+                            if (sid != null) {
+                                runCatching { api?.setCurrentSession(workspaceId, sid) }
+                                refreshMessagesAndSession(workspaceId, sid)
+                            }
+                            refreshSessionsForWorkspace(workspaceId)
+                        }
+                        is SseStreamSignal.Disconnected -> {
+                            flushStreamingBuffersNow()
+                            _state.update {
+                                it.copy(
+                                    sseStatus = SseStatus.DISCONNECTED,
+                                    sseStatusDetail = "${signal.reason} (${signal.retryingInMs / 1000.0}s)",
+                                )
+                            }
+                            appendLog("sse", "disconnected", "${signal.reason} (retry ${signal.retryingInMs}ms)")
+                        }
+                        SseStreamSignal.WorkspaceNotFound -> {
+                            appendLog("sse", "404", "Workspace reaped — recovering $workspacePath")
+                            val prevMainAgent = _state.value.activeMainAgent
+                            val client = api ?: return@collect
+                            runCatching {
+                                client.createWorkspace(
+                                    CreateWorkspaceRequest(
+                                        path = workspacePath,
+                                        clientId = client.clientId,
+                                        permissionMode = _state.value.permissionMode,
+                                    ),
+                                )
+                            }.onSuccess { recovered ->
+                                ensureAgentInitialized(client, recovered.id)
+                                if (prevMainAgent == "plan") {
+                                    runCatching { client.setMainAgent(recovered.id, "plan") }
+                                }
+                                activateWorkspaceAndSession(recovered, _state.value.activeSessionId)
+                            }.onFailure { e ->
+                                _state.update {
+                                    it.copy(
+                                        sseStatus = SseStatus.DISCONNECTED,
+                                        sseStatusDetail = e.message ?: "Recovery failed",
+                                    )
+                                }
+                                showError("Workspace recovery failed: ${e.message}")
+                            }
+                        }
+                        is SseStreamSignal.Event -> {
+                            runCatching { handleCrushEvent(workspaceId, signal.event) }
+                                .onFailure { e -> appendLog("sse", "handler_error", e.message.orEmpty()) }
                         }
                     }
-                    is SseStreamSignal.Event -> handleCrushEvent(workspaceId, signal.event)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val reason = t.message ?: t::class.simpleName ?: "Stream error"
+                appendLog("sse", "crash_guarded", reason)
+                _state.update { it.copy(sseStatus = SseStatus.DISCONNECTED, sseStatusDetail = reason) }
+            }
+        }
+    }
+
+    private fun scheduleStreamBufferFlush() {
+        if (streamFlushJob?.isActive == true) return
+        streamFlushJob = scope.launch {
+            delay(80L)
+            flushStreamingBuffersNow()
+        }
+    }
+
+    private fun flushStreamingBuffersNow() {
+        val msgSnapshot: Map<String, Message>
+        val progressSnapshot: Map<String, String>
+        synchronized(streamBufferLock) {
+            if (pendingMsgUpdates.isEmpty() && pendingToolProgress.isEmpty()) return
+            msgSnapshot = LinkedHashMap(pendingMsgUpdates)
+            progressSnapshot = LinkedHashMap(pendingToolProgress)
+            pendingMsgUpdates.clear()
+            pendingToolProgress.clear()
+        }
+
+        _state.update { s ->
+            val activeSid = s.activeSessionId
+            val nextMsgs = if (msgSnapshot.isEmpty()) s.messages else {
+                val relevant = msgSnapshot.values.filter { it.sessionId == activeSid }
+                if (relevant.isEmpty()) s.messages else {
+                    val map = s.messages.associateBy { it.id }.toMutableMap()
+                    relevant.forEach { map[it.id] = it }
+                    map.values.sortedBy { it.createdAt }
                 }
             }
+            val nextProgress = if (progressSnapshot.isEmpty()) s.toolProgressByCallId
+            else s.toolProgressByCallId + progressSnapshot
+            s.copy(messages = nextMsgs, toolProgressByCallId = nextProgress)
         }
     }
 
@@ -706,25 +916,26 @@ class CrushStore {
 
             is CrushEvent.MessageEvt -> {
                 val msg = event.message
-                if (msg.sessionId == _state.value.activeSessionId) {
-                    _state.update { s ->
-                        val nextMsgs = when (event.eventKind) {
-                            "deleted" -> s.messages.filterNot { it.id == msg.id }
-                            else -> {
-                                val idx = s.messages.indexOfFirst { it.id == msg.id }
-                                if (idx >= 0) {
-                                    s.messages.toMutableList().apply { set(idx, msg) }
-                                } else {
-                                    (s.messages + msg).sortedBy { it.createdAt }
-                                }
-                            }
-                        }
-                        s.copy(messages = nextMsgs)
+                if (msg.sessionId != _state.value.activeSessionId) return
+                if (event.eventKind == "deleted") {
+                    synchronized(streamBufferLock) { pendingMsgUpdates.remove(msg.id) }
+                    _state.update { s -> s.copy(messages = s.messages.filterNot { it.id == msg.id }) }
+                } else {
+                    val isNewMessage = _state.value.messages.none { it.id == msg.id }
+                    synchronized(streamBufferLock) {
+                        pendingMsgUpdates[msg.id] = msg
+                    }
+                    if (isNewMessage) {
+                        flushStreamingBuffersNow()
+                    } else {
+                        // Throttle frequent streaming token updates to ~12.5 FPS to save phone CPU/battery
+                        scheduleStreamBufferFlush()
                     }
                 }
             }
 
             is CrushEvent.RunCompleteEvt -> {
+                flushStreamingBuffersNow()
                 val rc = event.data
                 appendLog(
                     "run_complete",
@@ -765,6 +976,7 @@ class CrushStore {
                         else showInfo("AWS SSO authenticated")
                     }
                     "agent_finished" -> {
+                        flushStreamingBuffersNow()
                         if (ae.sessionId == _state.value.activeSessionId) {
                             refreshMessagesAndSession(workspaceId, ae.sessionId)
                         }
@@ -775,9 +987,10 @@ class CrushStore {
             is CrushEvent.ToolProgressEvt -> {
                 val tp = event.data
                 if (tp.sessionId == _state.value.activeSessionId && tp.toolCallId.isNotBlank()) {
-                    _state.update { s ->
-                        s.copy(toolProgressByCallId = s.toolProgressByCallId + (tp.toolCallId to tp.output))
+                    synchronized(streamBufferLock) {
+                        pendingToolProgress[tp.toolCallId] = tp.output
                     }
+                    scheduleStreamBufferFlush()
                 }
             }
 
@@ -1084,6 +1297,10 @@ class CrushStore {
     fun selectSession(sessionId: String) {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
+        synchronized(streamBufferLock) {
+            pendingMsgUpdates.clear()
+            pendingToolProgress.clear()
+        }
         _state.update {
             it.copy(
                 activeSessionId = sessionId,
@@ -1095,6 +1312,9 @@ class CrushStore {
             )
         }
         scope.launch {
+            if (_state.value.agentInfo?.isReady != true) {
+                ensureAgentInitialized(client, wsId)
+            }
             runCatching { client.setCurrentSession(wsId, sessionId) }
             refreshMessagesAndSession(wsId, sessionId)
             refreshFileHistory(wsId, sessionId)
@@ -1156,6 +1376,9 @@ class CrushStore {
         if (trimmed.isEmpty() && attachments.isEmpty()) return
 
         scope.launch {
+            if (_state.value.agentInfo?.isReady != true) {
+                ensureAgentInitialized(client, wsId)
+            }
             var sid = _state.value.activeSessionId
             if (sid == null) {
                 val created = runCatching { client.createSession(wsId, trimmed.take(48)) }
@@ -1177,17 +1400,17 @@ class CrushStore {
             _state.update { it.copy(composerDraft = "", pendingAttachments = emptyList()) }
 
             val runId = generateUuidV4()
+            val payload = AgentMessage(
+                hiddenUserMessage = hidden,
+                sessionId = sid,
+                runId = runId,
+                prompt = trimmed,
+                attachments = attachments.map { it.toApiAttachment() }.takeIf { it.isNotEmpty() },
+            )
             runCatching {
-                client.sendAgentMessage(
-                    wsId,
-                    AgentMessage(
-                        hiddenUserMessage = hidden,
-                        sessionId = sid,
-                        runId = runId,
-                        prompt = trimmed,
-                        attachments = attachments.map { it.toApiAttachment() }.takeIf { it.isNotEmpty() },
-                    ),
-                )
+                withAutoAgentInitRetry(client, wsId) {
+                    client.sendAgentMessage(wsId, payload)
+                }
             }.onSuccess {
                 refreshAgentSession(wsId, sid)
             }.onFailure { e ->
@@ -1203,6 +1426,9 @@ class CrushStore {
         if (cmd.isEmpty()) return
 
         scope.launch {
+            if (_state.value.agentInfo?.isReady != true) {
+                ensureAgentInitialized(client, wsId)
+            }
             var sid = _state.value.activeSessionId
             val isFirst = _state.value.messages.isEmpty()
             if (sid == null) {
@@ -1222,16 +1448,18 @@ class CrushStore {
                 runCatching { client.setCurrentSession(wsId, sid) }
             }
             _state.update { it.copy(isShellRunning = true, composerDraft = "") }
-            runCatching { client.runShellCommand(wsId, sid, cmd, isFirstMessage = isFirst) }
-                .onSuccess { res ->
-                    _state.update { it.copy(isShellRunning = false) }
-                    refreshMessagesAndSession(wsId, sid)
-                    if (res.exitCode != 0) showError("exit ${res.exitCode}")
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.runShellCommand(wsId, sid, cmd, isFirstMessage = isFirst)
                 }
-                .onFailure { e ->
-                    _state.update { it.copy(isShellRunning = false) }
-                    showError("Shell failed: ${e.message}")
-                }
+            }.onSuccess { res ->
+                _state.update { it.copy(isShellRunning = false) }
+                refreshMessagesAndSession(wsId, sid)
+                if (res.exitCode != 0) showError("exit ${res.exitCode}")
+            }.onFailure { e ->
+                _state.update { it.copy(isShellRunning = false) }
+                showError("Shell failed: ${e.message}")
+            }
         }
     }
 
@@ -1260,12 +1488,14 @@ class CrushStore {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
         scope.launch {
-            runCatching { client.setMainAgent(wsId, agentId) }
-                .onSuccess {
-                    refreshAgentInfo(wsId)
-                    showInfo(str.msgAgentSwitched(agentId.uppercase()))
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.setMainAgent(wsId, agentId)
                 }
-                .onFailure { e -> showError("Switch agent failed: ${e.message}") }
+            }.onSuccess {
+                refreshAgentInfo(wsId)
+                showInfo(str.msgAgentSwitched(agentId.uppercase()))
+            }.onFailure { e -> showError("Switch agent failed: ${e.message}") }
         }
     }
 
@@ -1273,7 +1503,7 @@ class CrushStore {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
         scope.launch {
-            runCatching { client.initAgent(wsId, interactive = false) }
+            runCatching { client.initAgent(wsId, interactive = true) }
                 .onSuccess {
                     refreshAgentInfo(wsId)
                     showInfo("Agent initialized")
@@ -1286,12 +1516,19 @@ class CrushStore {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
         scope.launch {
-            runCatching { client.updateAgent(wsId) }
-                .onSuccess {
-                    refreshAgentInfo(wsId)
-                    showInfo("Agent reloaded")
-                }
-                .onFailure { e -> showError("Reload agent failed: ${e.message}") }
+            val res = runCatching { client.updateAgent(wsId) }
+            if (res.isSuccess) {
+                refreshAgentInfo(wsId)
+                showInfo("Agent reloaded")
+            } else {
+                // If coordinator didn't exist yet, initialize it cleanly
+                runCatching { client.initAgent(wsId, interactive = true) }
+                    .onSuccess {
+                        refreshAgentInfo(wsId)
+                        showInfo("Agent initialized")
+                    }
+                    .onFailure { e -> showError("Reload agent failed: ${e.message}") }
+            }
         }
     }
 
@@ -1301,8 +1538,11 @@ class CrushStore {
         val sid = _state.value.activeSessionId ?: return
         if (note.isBlank()) return
         scope.launch {
-            runCatching { client.addSessionNote(wsId, sid, note.trim()) }
-                .onSuccess { showInfo(str.msgNoteInjected) }
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.addSessionNote(wsId, sid, note.trim())
+                }
+            }.onSuccess { showInfo(str.msgNoteInjected) }
                 .onFailure { e -> showError("Add note failed: ${e.message}") }
         }
     }
@@ -1313,16 +1553,18 @@ class CrushStore {
         val sid = _state.value.activeSessionId ?: return
         scope.launch {
             _state.update { it.copy(isSummarizing = true, summarizeProgress = "Compacting...") }
-            runCatching { client.summarizeSession(wsId, sid, instructions) }
-                .onSuccess {
-                    _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
-                    refreshMessagesAndSession(wsId, sid)
-                    showInfo(str.msgCompacted)
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.summarizeSession(wsId, sid, instructions)
                 }
-                .onFailure { e ->
-                    _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
-                    showError("Compact failed: ${e.message}")
-                }
+            }.onSuccess {
+                _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
+                refreshMessagesAndSession(wsId, sid)
+                showInfo(str.msgCompacted)
+            }.onFailure { e ->
+                _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
+                showError("Compact failed: ${e.message}")
+            }
         }
     }
 
@@ -1332,14 +1574,16 @@ class CrushStore {
         val sid = _state.value.activeSessionId ?: return
         scope.launch {
             _state.update { it.copy(isSummarizing = true, summarizeProgress = "Generating preview...") }
-            runCatching { client.previewSummarize(wsId, sid, instructions) }
-                .onSuccess { preview ->
-                    _state.update { it.copy(isSummarizing = false, summarizeProgress = "", summarizePreview = preview) }
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.previewSummarize(wsId, sid, instructions)
                 }
-                .onFailure { e ->
-                    _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
-                    showError("Preview failed: ${e.message}")
-                }
+            }.onSuccess { preview ->
+                _state.update { it.copy(isSummarizing = false, summarizeProgress = "", summarizePreview = preview) }
+            }.onFailure { e ->
+                _state.update { it.copy(isSummarizing = false, summarizeProgress = "") }
+                showError("Preview failed: ${e.message}")
+            }
         }
     }
 
@@ -1518,7 +1762,7 @@ class CrushStore {
     }
 
     // =========================================================================
-    // Models, Providers (FIXED!), Config, Host Context & Project Init
+    // Models, Providers, Config, Host Context & Project Init
     // =========================================================================
 
     fun setSessionModel(model: SelectedModel) {
@@ -1526,12 +1770,21 @@ class CrushStore {
         val wsId = _state.value.activeWorkspace?.id ?: return
         val sid = _state.value.activeSessionId ?: return
         scope.launch {
-            runCatching { client.setSessionModel(wsId, sid, model) }
-                .onSuccess {
-                    refreshAgentSession(wsId, sid)
-                    showInfo(str.msgModelUpdated("${model.provider}/${model.model}"))
+            try {
+                // If no default large model is set yet, also persist as default large so future new sessions inherit it!
+                if (_state.value.activeWorkspace?.config?.models?.get("large") == null) {
+                    runCatching { client.configSetModel(wsId, ConfigScope.GLOBAL, "large", model) }
                 }
-                .onFailure { e -> showError("Set session model failed: ${e.message}") }
+                ensureAgentInitialized(client, wsId)
+                withAutoAgentInitRetry(client, wsId) {
+                    client.setSessionModel(wsId, sid, model)
+                }
+                refreshProvidersAndConfig(wsId)
+                refreshAgentSession(wsId, sid)
+                showInfo(str.msgModelUpdated("${model.provider}/${model.model}"))
+            } catch (e: Exception) {
+                showError("Set session model failed: ${e.message}")
+            }
         }
     }
 
@@ -1543,7 +1796,7 @@ class CrushStore {
                 .onSuccess {
                     val upd = runCatching { client.updateAgent(wsId) }
                     if (upd.isFailure) {
-                        runCatching { client.initAgent(wsId, interactive = false) }
+                        ensureAgentInitialized(client, wsId)
                     }
                     refreshProvidersAndConfig(wsId)
                     refreshAgentInfo(wsId)
@@ -1553,10 +1806,6 @@ class CrushStore {
         }
     }
 
-    /**
-     * Saves provider API key (with explicit `kind: "string"`), optional custom base_url
-     * and provider type, and refreshes / initializes the agent coordinator cleanly.
-     */
     fun saveProviderSettings(
         scopeInt: Int,
         providerId: String,
@@ -1583,10 +1832,9 @@ class CrushStore {
                         ConfigProviderKeyRequest.stringKey(scopeInt, pid, apiKey.trim()),
                     )
                 }
-                // Try updating running agent; if not yet initialized, try initializing it
                 val upd = runCatching { client.updateAgent(wsId) }
                 if (upd.isFailure) {
-                    runCatching { client.initAgent(wsId, interactive = false) }
+                    ensureAgentInitialized(client, wsId)
                 }
                 refreshProvidersAndConfig(wsId)
                 refreshAgentInfo(wsId)
@@ -1604,6 +1852,7 @@ class CrushStore {
             runCatching { client.importCopilot(wsId) }
                 .onSuccess { res ->
                     if (res.success) {
+                        ensureAgentInitialized(client, wsId)
                         refreshProvidersAndConfig(wsId)
                         showInfo("GitHub Copilot token imported")
                     } else {
@@ -1697,12 +1946,14 @@ class CrushStore {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
         scope.launch {
-            runCatching { client.setHostContext(wsId, context) }
-                .onSuccess {
-                    _state.update { it.copy(hostContext = context) }
-                    showInfo("Host context synced")
+            runCatching {
+                withAutoAgentInitRetry(client, wsId) {
+                    client.setHostContext(wsId, context)
                 }
-                .onFailure { e -> showError("Update host context failed: ${e.message}") }
+            }.onSuccess {
+                _state.update { it.copy(hostContext = context) }
+                showInfo("Host context synced")
+            }.onFailure { e -> showError("Update host context failed: ${e.message}") }
         }
     }
 
@@ -1758,9 +2009,8 @@ class CrushStore {
             runCatching {
                 if (persistConfig) client.setMcpDisabledConfig(wsId, name, disabled)
                 else client.setMcpDisabledSession(wsId, name, disabled)
-            }.onSuccess {
-                refreshExtensions(wsId)
-            }.onFailure { e -> showError("Toggle MCP failed: ${e.message}") }
+            }.onSuccess { refreshExtensions(wsId) }
+                .onFailure { e -> showError("Toggle MCP failed: ${e.message}") }
         }
     }
 
@@ -1861,9 +2111,8 @@ class CrushStore {
             runCatching {
                 if (persistConfig) client.setSkillDisabledConfig(wsId, name, disabled)
                 else client.setSkillDisabledSession(wsId, name, disabled)
-            }.onSuccess {
-                refreshExtensions(wsId)
-            }.onFailure { e -> showError("Toggle skill failed: ${e.message}") }
+            }.onSuccess { refreshExtensions(wsId) }
+                .onFailure { e -> showError("Toggle skill failed: ${e.message}") }
         }
     }
 

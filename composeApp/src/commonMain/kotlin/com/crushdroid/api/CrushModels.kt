@@ -437,7 +437,7 @@ data class AgentMessage(
 
 @Serializable
 data class AgentInitRequest(
-    val interactive: Boolean = false,
+    @EncodeDefault val interactive: Boolean = true,
 )
 
 @Serializable

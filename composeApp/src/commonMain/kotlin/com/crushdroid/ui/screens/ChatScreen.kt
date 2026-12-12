@@ -39,15 +39,19 @@ import com.crushdroid.state.SseStatus
 import com.crushdroid.state.WorkspaceTab
 import com.crushdroid.ui.components.CodeBlockView
 import com.crushdroid.ui.components.MarkdownText
+import com.crushdroid.ui.components.StructuredToolOutputView
+import com.crushdroid.ui.components.SyntaxHighlighter
 import com.crushdroid.ui.components.ThemePickerDialog
 import com.crushdroid.ui.components.UnifiedDiffView
 import com.crushdroid.ui.theme.EditorialMaxProseWidth
 import com.crushdroid.ui.theme.LocalCrushPalette
 import com.crushdroid.ui.theme.LocalCrushTextStyles
 import com.crushdroid.util.DiffUtil
+import com.crushdroid.util.ToolResultParser
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 @Composable
 fun ChatScreen(
@@ -191,10 +195,29 @@ fun ChatScreen(
         }
     }
 
-    val toolResultsByCallId = remember(state.messages) {
-        buildMap<String, ContentPart.ToolResult> {
+    // Cache parsed ContentParts per message snapshot to avoid O(N) JSON re-decoding on every streaming token
+    val parsedPartsCache = remember { mutableMapOf<String, Pair<String, List<ContentPart>>>() }
+    val partsByMessageId = remember(state.messages) {
+        val activeIds = state.messages.map { it.id }.toSet()
+        parsedPartsCache.keys.retainAll(activeIds)
+        buildMap<String, List<ContentPart>>(state.messages.size) {
             state.messages.forEach { msg ->
-                msg.typedParts().forEach { part ->
+                val fingerprint = "${msg.updatedAt}:${msg.parts.size}:${msg.parts.lastOrNull()?.data?.toString()?.length ?: 0}"
+                val cached = parsedPartsCache[msg.id]
+                val parts = if (cached != null && cached.first == fingerprint) {
+                    cached.second
+                } else {
+                    msg.typedParts().also { parsedPartsCache[msg.id] = fingerprint to it }
+                }
+                put(msg.id, parts)
+            }
+        }
+    }
+
+    val toolResultsByCallId = remember(partsByMessageId) {
+        buildMap<String, ContentPart.ToolResult> {
+            partsByMessageId.values.forEach { parts ->
+                parts.forEach { part ->
                     if (part is ContentPart.ToolResult && part.toolCallId.isNotBlank()) {
                         put(part.toolCallId, part)
                     }
@@ -203,10 +226,10 @@ fun ChatScreen(
         }
     }
 
-    val visibleMessages = remember(state.messages) {
+    val visibleMessages = remember(state.messages, partsByMessageId) {
         state.messages.filter { msg ->
             if (msg.role == "tool") {
-                msg.typedParts().any { it !is ContentPart.ToolResult }
+                partsByMessageId[msg.id].orEmpty().any { it !is ContentPart.ToolResult }
             } else true
         }
     }
@@ -252,7 +275,14 @@ fun ChatScreen(
                     SseStatus.CONNECTING -> palette.warning
                     SseStatus.DISCONNECTED -> palette.destructive
                 }
-                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { store.reconnectSseNow() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -391,7 +421,7 @@ fun ChatScreen(
                     }
                     CompactTag(
                         icon = Icons.Outlined.Security,
-                        label = "${s.permPrefix}:${state.permissionMode.uppercase()}",
+                        label = state.permissionMode.uppercase(),
                         color = permColor,
                         onClick = { showPermMenu = true },
                     )
@@ -431,9 +461,10 @@ fun ChatScreen(
                 val totalTokens = (state.activeSession?.promptTokens ?: 0L) +
                     (state.activeSession?.completionTokens ?: 0L)
                 if (totalTokens > 0) {
+                    val formattedTokens = if (totalTokens >= 1000) "${totalTokens / 1000}k" else "$totalTokens"
                     CompactTag(
                         icon = Icons.Outlined.DataUsage,
-                        label = "${totalTokens / 1000}k tok",
+                        label = formattedTokens,
                         color = palette.fgMoreSubtle,
                         onClick = {},
                     )
@@ -442,6 +473,41 @@ fun ChatScreen(
         }
 
         HorizontalDivider(color = palette.separator, thickness = 1.dp)
+
+        // Slim SSE Disconnected / Reconnect Banner (one-tap manual reconnect, never crashes)
+        if (state.sseStatus == SseStatus.DISCONNECTED && state.activeWorkspace != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.destructive.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Outlined.WifiOff, contentDescription = null, tint = palette.destructive, modifier = Modifier.size(14.dp))
+                Text(
+                    text = s.sseDisconnectedBanner(state.sseStatusDetail.ifBlank { "..." }),
+                    style = styles.metaFooter,
+                    color = palette.fgBase,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(3.dp),
+                    color = palette.primary,
+                    modifier = Modifier.clickable { store.reconnectSseNow() },
+                ) {
+                    Text(
+                        text = s.reconnectNow,
+                        style = styles.badge,
+                        color = palette.onPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            HorizontalDivider(color = palette.destructive.copy(alpha = 0.4f), thickness = 1.dp)
+        }
 
         // Inline Expandable Todos Strip (Vector Icons only!)
         val activeTodos = state.activeSession?.todos.orEmpty()
@@ -541,7 +607,6 @@ fun ChatScreen(
                         modifier = Modifier.size(28.dp),
                     )
                     Text(s.readyToCrush, style = MaterialTheme.typography.titleLarge, color = palette.fgBase)
-                    Text(s.readyToCrushHint, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle)
                     if (state.agentInfo?.isReady == false) {
                         Spacer(Modifier.height(4.dp))
                         FilledTonalButton(
@@ -563,6 +628,7 @@ fun ChatScreen(
                 items(visibleMessages, key = { it.id }) { msg ->
                     CrushMessageStreamBlock(
                         message = msg,
+                        parts = partsByMessageId[msg.id].orEmpty(),
                         toolResultsByCallId = toolResultsByCallId,
                         toolProgressByCallId = state.toolProgressByCallId,
                     )
@@ -1027,111 +1093,118 @@ private fun CompactTag(
 @Composable
 private fun CrushMessageStreamBlock(
     message: Message,
+    parts: List<ContentPart>,
     toolResultsByCallId: Map<String, ContentPart.ToolResult>,
     toolProgressByCallId: Map<String, String>,
 ) {
     val palette = LocalCrushPalette.current
     val styles = LocalCrushTextStyles.current
     val s = LocalStrings.current
-    val parts = remember(message) { message.typedParts() }
     val isUser = message.role == "user"
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (message.isSummaryMessage) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = palette.secondary.copy(alpha = 0.4f))
-                Icon(Icons.Outlined.Compress, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(13.dp))
-                Text(s.compactedSummary, style = styles.badge, color = palette.secondary)
-                HorizontalDivider(modifier = Modifier.weight(1f), color = palette.secondary.copy(alpha = 0.4f))
-            }
-        }
-
-        if (isUser) {
-            // User Block: crisp 3dp left vertical bar + leading vector chevron icon + editorial padding
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.bgLeastVisible.copy(alpha = 0.85f))
-                    .height(IntrinsicSize.Min),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .background(palette.primary),
-                )
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = EditorialMaxProseWidth)
+                .fillMaxWidth(),
+        ) {
+            if (message.isSummaryMessage) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = EditorialMaxProseWidth)
                         .fillMaxWidth()
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.Top,
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Person,
-                        contentDescription = null,
-                        tint = palette.primary,
-                        modifier = Modifier.padding(top = 4.dp).size(15.dp),
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = palette.secondary.copy(alpha = 0.4f))
+                    Icon(Icons.Outlined.Compress, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(13.dp))
+                    Text(s.compactedSummary, style = styles.badge, color = palette.secondary)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = palette.secondary.copy(alpha = 0.4f))
+                }
+            }
+
+            if (isUser) {
+                // User Block: full-measure crisp 3dp left vertical bar + leading Person icon
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.bgLeastVisible.copy(alpha = 0.85f))
+                        .height(IntrinsicSize.Min),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(palette.primary),
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        parts.forEach { part ->
-                            RenderMessagePart(
-                                part = part,
-                                toolResultsByCallId = toolResultsByCallId,
-                                toolProgressByCallId = toolProgressByCallId,
-                            )
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = palette.primary,
+                            modifier = Modifier.padding(top = 4.dp).size(15.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            parts.forEach { part ->
+                                RenderMessagePart(
+                                    part = part,
+                                    toolResultsByCallId = toolResultsByCallId,
+                                    toolProgressByCallId = toolProgressByCallId,
+                                )
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            // Assistant Block: open editorial stream with comfortable measure & icon-led footer
-            Column(
-                modifier = Modifier
-                    .widthIn(max = EditorialMaxProseWidth)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                parts.forEach { part ->
-                    RenderMessagePart(
-                        part = part,
-                        toolResultsByCallId = toolResultsByCallId,
-                        toolProgressByCallId = toolProgressByCallId,
-                    )
-                }
+            } else {
+                // Assistant Block: open editorial stream filling measure cleanly and centered on ultra-wide
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    parts.forEach { part ->
+                        RenderMessagePart(
+                            part = part,
+                            toolResultsByCallId = toolResultsByCallId,
+                            toolProgressByCallId = toolProgressByCallId,
+                        )
+                    }
 
-                val modelLabel = message.modelName.ifBlank { message.model }
-                if (modelLabel.isNotBlank() || message.provider.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(top = 2.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = palette.secondary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = listOfNotNull(
-                                modelLabel.takeIf { it.isNotBlank() },
-                                message.provider.takeIf { it.isNotBlank() },
-                            ).joinToString(" · "),
-                            style = styles.metaFooter,
-                            color = palette.fgMostSubtle,
-                        )
+                    val modelLabel = message.modelName.ifBlank { message.model }
+                    if (modelLabel.isNotBlank() || message.provider.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = palette.secondary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    modelLabel.takeIf { it.isNotBlank() },
+                                    message.provider.takeIf { it.isNotBlank() },
+                                ).joinToString(" · "),
+                                style = styles.metaFooter,
+                                color = palette.fgMostSubtle,
+                            )
+                        }
                     }
                 }
             }
@@ -1163,7 +1236,7 @@ private fun RenderMessagePart(
                 } else s.thinkingLabel
                 CliLeftRailCollapsible(
                     leadingIcon = {
-                        Icon(Icons.Outlined.Psychology, contentDescription = null, tint = palette.plan, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Outlined.TipsAndUpdates, contentDescription = null, tint = palette.plan, modifier = Modifier.size(15.dp))
                     },
                     title = title,
                     subtitle = "",
@@ -1187,6 +1260,15 @@ private fun RenderMessagePart(
 
         is ContentPart.ToolResult -> {
             val color = if (part.isError) palette.destructive else palette.success
+            val parsed = remember(part.name, part.content, part.metadata, part.isError) {
+                ToolResultParser.parse(
+                    toolName = part.name,
+                    inputJson = null,
+                    resultContent = part.content,
+                    resultMetadata = part.metadata,
+                    isError = part.isError,
+                )
+            }
             CliLeftRailCollapsible(
                 leadingIcon = {
                     Icon(
@@ -1201,11 +1283,15 @@ private fun RenderMessagePart(
                 accentColor = color,
                 initiallyExpanded = false,
             ) {
-                CodeBlockView(code = part.content.take(3000), language = "output")
+                StructuredToolOutputView(payload = parsed)
             }
         }
 
         is ContentPart.ShellCommand -> {
+            val highlightedCmd = remember(part.command, palette) {
+                SyntaxHighlighter.highlight(part.command, "bash", palette)
+            }
+            val cleanOut = remember(part.output) { ToolResultParser.stripAnsi(part.output).trimEnd() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1224,7 +1310,7 @@ private fun RenderMessagePart(
                     ) {
                         Icon(Icons.Outlined.Terminal, contentDescription = null, tint = palette.warning, modifier = Modifier.size(14.dp))
                         Text(
-                            text = part.command,
+                            text = highlightedCmd,
                             style = styles.toolHeader,
                             color = palette.warning,
                             modifier = Modifier.weight(1f),
@@ -1249,8 +1335,8 @@ private fun RenderMessagePart(
                             )
                         }
                     }
-                    if (part.output.isNotBlank()) {
-                        CodeBlockView(code = part.output, language = "stdout")
+                    if (cleanOut.isNotBlank()) {
+                        CodeBlockView(code = cleanOut, language = "stdout", showLineNumbers = false)
                     }
                 }
             }
@@ -1330,22 +1416,45 @@ private fun CliToolCallBlock(
     liveOutput: String?,
 ) {
     val palette = LocalCrushPalette.current
+    val normalizedTool = remember(call.name) { call.name.trim().lowercase() }
     val inputObj = remember(call.input) {
         runCatching { CrushJson.parseToJsonElement(call.input) as? JsonObject }.getOrNull()
     }
-    val summary = remember(call.name, inputObj) {
+    val summary = remember(normalizedTool, inputObj) {
+        val desc = (inputObj?.get("description") as? JsonPrimitive)?.contentOrNull
         val cmd = (inputObj?.get("command") as? JsonPrimitive)?.contentOrNull
         val filePath = (inputObj?.get("file_path") as? JsonPrimitive)?.contentOrNull
             ?: (inputObj?.get("path") as? JsonPrimitive)?.contentOrNull
+        val offset = (inputObj?.get("offset") as? JsonPrimitive)?.intOrNull
+        val limit = (inputObj?.get("limit") as? JsonPrimitive)?.intOrNull
         val pattern = (inputObj?.get("pattern") as? JsonPrimitive)?.contentOrNull
         val url = (inputObj?.get("url") as? JsonPrimitive)?.contentOrNull
         when {
-            !cmd.isNullOrBlank() -> cmd.take(68)
-            !filePath.isNullOrBlank() -> filePath.substringAfterLast('/').substringAfterLast('\\')
+            normalizedTool == "bash" && !desc.isNullOrBlank() -> desc.take(64)
+            !cmd.isNullOrBlank() -> cmd.lineSequence().firstOrNull().orEmpty().trim().take(68)
+            !filePath.isNullOrBlank() -> {
+                val base = filePath.substringAfterLast('/').substringAfterLast('\\')
+                if (normalizedTool == "view" && offset != null && offset > 0) {
+                    val start = offset + 1
+                    val end = if (limit != null && limit > 0) start + limit - 1 else null
+                    if (end != null) "$base:$start-$end" else "$base:$start+"
+                } else base
+            }
             !pattern.isNullOrBlank() -> pattern.take(48)
             !url.isNullOrBlank() -> url.take(48)
             else -> ""
         }
+    }
+
+    val parsedPayload = remember(call.name, call.input, result?.content, result?.metadata, result?.isError) {
+        if (result == null) null
+        else ToolResultParser.parse(
+            toolName = call.name,
+            inputJson = call.input,
+            resultContent = result.content,
+            resultMetadata = result.metadata,
+            isError = result.isError,
+        )
     }
 
     val isRunning = result == null && !call.finished
@@ -1390,27 +1499,42 @@ private fun CliToolCallBlock(
         initiallyExpanded = liveOutput != null && result == null,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val oldStr = (inputObj?.get("old_string") as? JsonPrimitive)?.contentOrNull
-                ?: (inputObj?.get("old_content") as? JsonPrimitive)?.contentOrNull
-            val newStr = (inputObj?.get("new_string") as? JsonPrimitive)?.contentOrNull
-                ?: (inputObj?.get("new_content") as? JsonPrimitive)?.contentOrNull
+            val isBuiltinStructuredTool = normalizedTool in setOf(
+                "view", "bash", "edit", "multiedit", "write", "grep", "glob", "ls", "lsp_diagnostics", "diagnostics", "terminal",
+            )
 
-            if (oldStr != null && newStr != null) {
-                val diff = remember(oldStr, newStr) { DiffUtil.compute(oldStr, newStr) }
-                UnifiedDiffView(lines = diff, maxLines = 80)
-            } else if (call.input.isNotBlank()) {
-                CodeBlockView(code = call.input.take(2000), language = "input")
+            // When still running (no result yet), preview edit diff or bash command cleanly
+            if (result == null) {
+                val oldStr = (inputObj?.get("old_string") as? JsonPrimitive)?.contentOrNull
+                    ?: (inputObj?.get("old_content") as? JsonPrimitive)?.contentOrNull
+                val newStr = (inputObj?.get("new_string") as? JsonPrimitive)?.contentOrNull
+                    ?: (inputObj?.get("new_content") as? JsonPrimitive)?.contentOrNull
+                val cmd = (inputObj?.get("command") as? JsonPrimitive)?.contentOrNull
+
+                when {
+                    oldStr != null && newStr != null -> {
+                        val diff = remember(oldStr, newStr) { DiffUtil.compute(oldStr, newStr) }
+                        UnifiedDiffView(lines = diff, maxLines = 80)
+                    }
+                    normalizedTool == "bash" && !cmd.isNullOrBlank() -> {
+                        CodeBlockView(code = cmd, language = "bash", showLineNumbers = false)
+                    }
+                    call.input.isNotBlank() && !isBuiltinStructuredTool -> {
+                        CodeBlockView(code = call.input.take(2000), language = "json", showLineNumbers = false)
+                    }
+                }
+            } else if (!isBuiltinStructuredTool && call.input.isNotBlank() && call.input.trim() != "{}") {
+                // For MCP / custom tools, show syntax-highlighted JSON parameters alongside structured result
+                CodeBlockView(code = call.input.take(2000), language = "json", showLineNumbers = false)
             }
 
             if (!liveOutput.isNullOrBlank() && result == null) {
-                CodeBlockView(code = liveOutput.takeLast(2000), language = "live")
+                val cleanLive = remember(liveOutput) { ToolResultParser.stripAnsi(liveOutput.takeLast(3000)) }
+                CodeBlockView(code = cleanLive, language = "live", showLineNumbers = false)
             }
 
-            if (result != null && result.content.isNotBlank()) {
-                CodeBlockView(
-                    code = result.content.take(3000),
-                    language = if (result.isError) "error" else "result",
-                )
+            if (parsedPayload != null) {
+                StructuredToolOutputView(payload = parsedPayload)
             }
         }
     }

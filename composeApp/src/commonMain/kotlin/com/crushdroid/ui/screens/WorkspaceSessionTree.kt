@@ -130,7 +130,7 @@ fun WorkspaceSessionTree(
                     onClick = { showServerMenu = true },
                     modifier = Modifier.size(30.dp),
                 ) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = null, tint = palette.fgSubtle, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Settings, contentDescription = s.appSettings, tint = palette.fgSubtle, modifier = Modifier.size(18.dp))
                 }
                 DropdownMenu(expanded = showServerMenu, onDismissRequest = { showServerMenu = false }) {
                     DropdownMenuItem(
@@ -174,6 +174,15 @@ fun WorkspaceSessionTree(
                             store.disconnect()
                         },
                     )
+                }
+            }
+
+            if (isSidebar) {
+                IconButton(
+                    onClick = { store.toggleSidebarCollapsed() },
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(Icons.Outlined.KeyboardDoubleArrowLeft, contentDescription = s.collapseSidebar, tint = palette.fgSubtle, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -463,8 +472,9 @@ private fun WorkspaceHeaderRow(
                     color = palette.fgMoreSubtle,
                 )
             }
+            val modePrefix = if (workspace.permissionMode != PermissionMode.NORMAL) "${workspace.permissionMode.uppercase()} · " else ""
             Text(
-                text = "${workspace.permissionMode.uppercase()} · ${workspace.path}",
+                text = "$modePrefix${workspace.path}",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.fgMoreSubtle,
                 maxLines = 1,
@@ -535,17 +545,23 @@ private fun SessionTreeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val tok = (session.promptTokens + session.completionTokens) / 1000
-            val costStr = if (session.cost > 0) " · $${((session.cost * 10000).toInt() / 10000.0)}" else ""
-            val clientCount = maxOf(liveClients, session.attachedClients)
-            val clientsStr = if (clientCount > 0) " · $clientCount ${s.clientsUnit}" else ""
-            Text(
-                text = "${session.messageCount} ${s.msgsUnit} · ${tok}k tok$costStr$clientsStr",
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.fgMoreSubtle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val metaParts = buildList {
+                if (session.messageCount > 0) add("${session.messageCount}")
+                val tok = (session.promptTokens + session.completionTokens) / 1000
+                if (tok > 0) add("${tok}k")
+                if (session.cost > 0) add("$${((session.cost * 10000).toInt() / 10000.0)}")
+                val clientCount = maxOf(liveClients, session.attachedClients)
+                if (clientCount > 1) add("${clientCount}c")
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.fgMoreSubtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         Box {

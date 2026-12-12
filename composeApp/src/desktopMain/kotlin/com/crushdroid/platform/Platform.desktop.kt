@@ -2,6 +2,8 @@ package com.crushdroid.platform
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -118,6 +120,8 @@ actual fun pickFiles(onResult: (List<PickedFile>) -> Unit) {
 }
 
 actual val platformName: String = "Desktop"
+
+actual val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
 actual fun detectDefaultLanguageCode(): String =
     java.util.Locale.getDefault().language ?: "en"

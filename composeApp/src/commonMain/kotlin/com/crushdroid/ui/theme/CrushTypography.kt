@@ -57,8 +57,8 @@ val LocalCrushTextStyles = staticCompositionLocalOf {
     buildCrushTextStyles(CrushFontFamilies(), AppLanguage.EN)
 }
 
-/** Comfortable max editorial reading measure on wide screens (tablets/desktop). */
-val EditorialMaxProseWidth = 720.dp
+/** Comfortable max editorial reading measure on ultra-wide screens (centered symmetrically). */
+val EditorialMaxProseWidth = 880.dp
 
 private const val OT_UI_PROSE = "kern 1, liga 1, calt 1"
 private const val OT_UI_TABULAR = "kern 1, tnum 1"

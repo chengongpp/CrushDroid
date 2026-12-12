@@ -1,6 +1,7 @@
 package com.crushdroid.platform
 
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineDispatcher
 
 data class PickedFile(
     val fileName: String,
@@ -37,5 +38,7 @@ expect fun copyToClipboard(text: String)
 expect fun pickFiles(onResult: (List<PickedFile>) -> Unit)
 
 expect val platformName: String
+
+expect val ioDispatcher: CoroutineDispatcher
 
 expect fun detectDefaultLanguageCode(): String

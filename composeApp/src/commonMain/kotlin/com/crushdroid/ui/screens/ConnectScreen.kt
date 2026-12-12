@@ -62,38 +62,16 @@ fun ConnectScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "CRUSH",
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = fonts.mono,
-                            letterSpacing = 2.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = palette.secondary,
-                    )
-                    Surface(
-                        color = palette.primary.copy(alpha = 0.28f),
-                        shape = RoundedCornerShape(3.dp),
-                    ) {
-                        Text(
-                            text = s.apiClientBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accent,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = s.connectSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.fgSubtle,
-                )
-            }
+            Text(
+                text = "CRUSH",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = fonts.mono,
+                    letterSpacing = 2.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = palette.secondary,
+                modifier = Modifier.weight(1f),
+            )
 
             // Instant Theme + EN / 简体中文 switcher
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +243,6 @@ fun ConnectScreen(
                         val badges = buildList {
                             if (profile.authHeaderValue.isNotBlank()) add(s.authHeaderBadge)
                             if (profile.trustAllCerts) add(s.selfSignedBadge)
-                            if (profile.recentPaths.isNotEmpty()) add(s.recentPathsCount(profile.recentPaths.size))
                         }
                         if (badges.isNotEmpty()) {
                             Text(badges.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = palette.accent)
@@ -286,20 +263,6 @@ fun ConnectScreen(
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = s.delete, tint = palette.destructive, modifier = Modifier.size(17.dp))
                     }
-                }
-            }
-
-            // Server Hint Block
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(palette.bgLessVisible.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(s.serverStartupHintTitle, style = MaterialTheme.typography.labelMedium, color = palette.accent)
-                    Text(s.serverStartupHintBody, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle)
                 }
             }
         }

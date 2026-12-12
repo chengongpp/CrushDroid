@@ -1,12 +1,19 @@
 package com.crushdroid.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -57,13 +64,15 @@ fun CrushApp(
                     AppScreen.MAIN -> MainResponsiveShell(state = state, store = store)
                 }
 
-                // Compact Dismissible Banner
+                // Compact Auto-Dismissing Toast Banner
                 AnimatedVisibility(
                     visible = state.bannerMessage != null,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     state.bannerMessage?.let { msg ->
                         val bg = if (state.bannerIsError) palette.error else palette.primary
@@ -72,25 +81,25 @@ fun CrushApp(
                             shape = RoundedCornerShape(4.dp),
                             shadowElevation = 4.dp,
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .widthIn(max = 480.dp)
                                 .clickable { store.clearBanner() },
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
                                     text = msg,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.onPrimary,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
                                     contentDescription = strings.close,
-                                    tint = palette.onPrimary,
-                                    modifier = Modifier.size(15.dp),
+                                    tint = palette.onPrimary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
@@ -179,22 +188,62 @@ private fun MainResponsiveShell(
                 else -> 236.dp
             }
             Row(modifier = Modifier.fillMaxSize().imePadding()) {
-                WorkspaceSessionTree(
-                    state = state,
-                    store = store,
-                    isSidebar = true,
-                    modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
-                )
-                VerticalDivider(color = palette.separator, thickness = 1.dp)
+                AnimatedVisibility(
+                    visible = !state.sidebarCollapsed,
+                    enter = expandHorizontally(),
+                    exit = shrinkHorizontally(),
+                ) {
+                    Row(modifier = Modifier.fillMaxHeight()) {
+                        WorkspaceSessionTree(
+                            state = state,
+                            store = store,
+                            isSidebar = true,
+                            modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
+                        )
+                        VerticalDivider(color = palette.separator, thickness = 1.dp)
+                    }
+                }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight().statusBarsPadding()) {
                     if (state.activeWorkspace == null) {
+                        if (state.sidebarCollapsed) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .background(palette.bgLeastVisible)
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = { store.toggleSidebarCollapsed() }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Outlined.Menu, contentDescription = s.expandSidebar, tint = palette.fgBase)
+                                }
+                            }
+                            HorizontalDivider(color = palette.separator, thickness = 1.dp)
+                        }
                         EmptySessionPlaceholder()
                     } else {
-                        // Ultra-compact top tab strip for active workspace
+                        // Ultra-compact top tab strip with left sidebar collapse/expand toggle
                         CompactWorkspaceTabBar(
                             tabs = tabs,
                             selected = state.workspaceTab,
                             onSelect = { store.selectTab(it) },
+                            sidebarToggle = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clickable { store.toggleSidebarCollapsed() },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.sidebarCollapsed) Icons.Outlined.Menu
+                                        else Icons.AutoMirrored.Outlined.MenuOpen,
+                                        contentDescription = if (state.sidebarCollapsed) s.expandSidebar else s.collapseSidebar,
+                                        tint = if (state.sidebarCollapsed) palette.accent else palette.fgSubtle,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                VerticalDivider(color = palette.separator, thickness = 1.dp)
+                            },
                         )
                         HorizontalDivider(color = palette.separator, thickness = 1.dp)
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -245,10 +294,15 @@ private fun EmptySessionPlaceholder() {
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(s.selectSessionHint, style = MaterialTheme.typography.titleLarge, color = palette.secondary)
-            Text(s.selectSessionSubhint, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle)
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Chat,
+                contentDescription = null,
+                tint = palette.fgMoreSubtle,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(s.selectSessionHint, style = MaterialTheme.typography.titleMedium, color = palette.fgSubtle)
         }
     }
 }
@@ -258,6 +312,7 @@ private fun CompactWorkspaceTabBar(
     tabs: List<TabSpec>,
     selected: WorkspaceTab,
     onSelect: (WorkspaceTab) -> Unit,
+    sidebarToggle: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = LocalCrushPalette.current
     Row(
@@ -267,6 +322,7 @@ private fun CompactWorkspaceTabBar(
             .background(palette.bgLeastVisible),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        sidebarToggle?.invoke(this)
         tabs.forEach { item ->
             val isSelected = selected == item.tab
             Column(

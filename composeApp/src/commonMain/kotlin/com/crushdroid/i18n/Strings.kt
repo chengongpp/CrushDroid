@@ -193,6 +193,8 @@ interface AppStrings {
     val workspaceScope: String
     val globalScope: String
     val searchModelPlaceholder: String
+    val noConfiguredProviders: String
+    val goToProviders: String
     val selectModelTitle: (String) -> String
     val reasoningEffort: String
     val enableThinkingMode: String
@@ -290,6 +292,12 @@ interface AppStrings {
     val cmdSkillBadge: String
     val cmdMcpPromptBadge: String
     val cmdSystemBadge: String
+    // Sidebar & Reconnect
+    val collapseSidebar: String
+    val expandSidebar: String
+    val reconnectNow: String
+    val sseDisconnectedBanner: (String) -> String
+    val ssePausedBackground: String
 }
 
 object EnStrings : AppStrings {
@@ -345,9 +353,9 @@ object EnStrings : AppStrings {
     override val enableWorkspaceDebug = "Workspace Debug Logging"
     override val shutdownIdle = "Shutdown Idle"
     override val apiDocs = "API Docs"
-    override val filterSessionsPlaceholder = "Filter workspaces or sessions..."
-    override val noWorkspacesHint = "No active workspaces on server. Tap '+ Workspace' to open a directory."
-    override val noSessionsInWorkspace = "No sessions yet — tap + to create"
+    override val filterSessionsPlaceholder = "Search..."
+    override val noWorkspacesHint = "No open workspaces"
+    override val noSessionsInWorkspace = "No sessions"
     override val newSession = "New Session"
     override val newSessionTitle = "New Session"
     override val sessionTitleOptional = "Title (optional)"
@@ -378,9 +386,9 @@ object EnStrings : AppStrings {
     override val compactContext = "Compact Context..."
     override val undoCompaction = "Undo Compaction"
     override val reloadAgentConfig = "Reload Agent Config"
-    override val shellModePlaceholder = "! Run server shell command..."
-    override val queueFollowUpPlaceholder = "Queue follow-up prompt..."
-    override val askCrushPlaceholder = "Ask Crush anything..."
+    override val shellModePlaceholder = "! Shell command..."
+    override val queueFollowUpPlaceholder = "Queue follow-up..."
+    override val askCrushPlaceholder = "Message Crush..."
     override val runningShell = "Running shell command..."
     override val crushWorking = "Crush is working..."
     override val queuedPrefix: (Int) -> String = { "Queued ($it):" }
@@ -407,11 +415,11 @@ object EnStrings : AppStrings {
     override val activeSessionTodos: (Int, Int) -> String = { d, t -> "Todos ($d/$t)" }
     override val filesAndDiffs = "Files & Diffs"
     override val hostEditorContext = "Host Editor Context"
-    override val noHostContextHint = "No active file synced (tap to edit)"
+    override val noHostContextHint = "Not set"
     override val sessionFileChanges: (Int) -> String = { "Modified Files ($it)" }
-    override val noFileChanges = "No file modifications recorded in this session yet."
+    override val noFileChanges = "None"
     override val trackedReadFiles: (Int) -> String = { "Tracked Read Files ($it)" }
-    override val noTrackedFiles = "No files tracked by filetracker yet."
+    override val noTrackedFiles = "None"
     override val syncHostContextTitle = "Sync Host Editor Context"
     override val activeFilePath = "Active File Path"
     override val lineNumberLabel = "Line Number (1-based)"
@@ -430,7 +438,7 @@ object EnStrings : AppStrings {
     override val pendingMcpAuth = "Pending MCP Auth"
     override val authorize = "Authorize"
     override val mcpServersCount: (Int) -> String = { "MCP Servers ($it)" }
-    override val noMcpConfigured = "No MCP servers configured in this workspace."
+    override val noMcpConfigured = "None"
     override val mcpPromptsCount: (Int) -> String = { "MCP Prompts ($it)" }
     override val insertIntoChat = "Insert to Chat"
     override val noArgsRequired = "No arguments required."
@@ -441,9 +449,9 @@ object EnStrings : AppStrings {
     override val mcpResourceContents = "MCP Resource Contents"
     override val startLspPathLabel = "Start LSP for file path"
     override val stopAllLsps = "Stop All LSPs"
-    override val noLspActive = "No LSP servers active in this workspace."
-    override val noDiagnostics = "No diagnostics reported."
-    override val noSkillsDiscovered = "No skills discovered in this workspace."
+    override val noLspActive = "None"
+    override val noDiagnostics = "No diagnostics"
+    override val noSkillsDiscovered = "None"
     override val viewSkillMd = "SKILL.md"
     override val invokeSkill = "Invoke"
     override val skillDiscoveryErrors = "Skill Discovery Errors"
@@ -463,7 +471,9 @@ object EnStrings : AppStrings {
     override val defaultSmall = "Default Small"
     override val workspaceScope = "Workspace"
     override val globalScope = "Global"
-    override val searchModelPlaceholder = "Search provider or model..."
+    override val searchModelPlaceholder = "Filter models..."
+    override val noConfiguredProviders = "No providers with API key configured"
+    override val goToProviders = "Configure Providers"
     override val selectModelTitle: (String) -> String = { "Select $it" }
     override val reasoningEffort = "Reasoning Effort"
     override val enableThinkingMode = "Enable Thinking Mode"
@@ -481,8 +491,8 @@ object EnStrings : AppStrings {
     override val statusApiKeySet = "API Key Set"
     override val statusNotConfigured = "Not configured"
     override val projectInitAndAgent = "Project & Agent"
-    override val projectNeedsInitMsg = "Project has not been initialized yet (AGENTS.md / context)."
-    override val projectInitializedMsg = "Project is initialized."
+    override val projectNeedsInitMsg = "Not initialized"
+    override val projectInitializedMsg = "Initialized"
     override val runInitPrompt = "Run Init Prompt"
     override val markInited = "Mark Inited"
     override val initAgent = "Init Agent"
@@ -558,6 +568,11 @@ object EnStrings : AppStrings {
     override val cmdSkillBadge = "SKILL"
     override val cmdMcpPromptBadge = "MCP"
     override val cmdSystemBadge = "SYS"
+    override val collapseSidebar = "Collapse sidebar"
+    override val expandSidebar = "Expand sidebar"
+    override val reconnectNow = "Reconnect"
+    override val sseDisconnectedBanner: (String) -> String = { "Live stream disconnected: $it" }
+    override val ssePausedBackground = "Paused in background"
 }
 
 object ZhCnStrings : AppStrings {
@@ -613,9 +628,9 @@ object ZhCnStrings : AppStrings {
     override val enableWorkspaceDebug = "开启工作区调试日志"
     override val shutdownIdle = "空闲关停"
     override val apiDocs = "API 文档"
-    override val filterSessionsPlaceholder = "搜索工作区或会话..."
-    override val noWorkspacesHint = "当前服务器暂无打开的工作区，点击「+ 工作区」输入目录路径即可打开。"
-    override val noSessionsInWorkspace = "暂无会话 — 点击 + 新建"
+    override val filterSessionsPlaceholder = "搜索..."
+    override val noWorkspacesHint = "暂无已打开的工作区"
+    override val noSessionsInWorkspace = "暂无会话"
     override val newSession = "新建会话"
     override val newSessionTitle = "新建会话"
     override val sessionTitleOptional = "标题（可选）"
@@ -646,9 +661,9 @@ object ZhCnStrings : AppStrings {
     override val compactContext = "压缩上下文..."
     override val undoCompaction = "撤销上次压缩"
     override val reloadAgentConfig = "重载 Agent 配置"
-    override val shellModePlaceholder = "! 在服务端执行 Shell 命令..."
-    override val queueFollowUpPlaceholder = "排队发送后续指令..."
-    override val askCrushPlaceholder = "向 Crush 提问或下达编程任务..."
+    override val shellModePlaceholder = "! 执行 Shell 命令..."
+    override val queueFollowUpPlaceholder = "排队发送后续消息..."
+    override val askCrushPlaceholder = "输入消息或 / 命令..."
     override val runningShell = "正在执行 Shell 命令..."
     override val crushWorking = "Crush 正在处理..."
     override val queuedPrefix: (Int) -> String = { "待发队列 ($it):" }
@@ -675,11 +690,11 @@ object ZhCnStrings : AppStrings {
     override val activeSessionTodos: (Int, Int) -> String = { d, t -> "当前任务清单 ($d/$t)" }
     override val filesAndDiffs = "文件与 Diff"
     override val hostEditorContext = "宿主编辑器上下文"
-    override val noHostContextHint = "未同步活动文件（点击设置）"
+    override val noHostContextHint = "未设置"
     override val sessionFileChanges: (Int) -> String = { "会话文件变更 ($it)" }
-    override val noFileChanges = "当前会话暂无文件修改记录。"
+    override val noFileChanges = "暂无"
     override val trackedReadFiles: (Int) -> String = { "已追踪读取文件 ($it)" }
-    override val noTrackedFiles = "FileTracker 暂无已读文件记录。"
+    override val noTrackedFiles = "暂无"
     override val syncHostContextTitle = "同步宿主编辑器上下文"
     override val activeFilePath = "当前活动文件路径"
     override val lineNumberLabel = "光标行号（从 1 开始）"
@@ -698,7 +713,7 @@ object ZhCnStrings : AppStrings {
     override val pendingMcpAuth = "待授权 MCP"
     override val authorize = "去授权"
     override val mcpServersCount: (Int) -> String = { "MCP 服务 ($it)" }
-    override val noMcpConfigured = "当前工作区未配置 MCP 服务。"
+    override val noMcpConfigured = "暂无"
     override val mcpPromptsCount: (Int) -> String = { "MCP 提示词 ($it)" }
     override val insertIntoChat = "插入对话"
     override val noArgsRequired = "无需参数。"
@@ -709,9 +724,9 @@ object ZhCnStrings : AppStrings {
     override val mcpResourceContents = "MCP 资源内容"
     override val startLspPathLabel = "按文件路径启动 LSP"
     override val stopAllLsps = "停止全部 LSP"
-    override val noLspActive = "当前工作区无活跃 LSP 服务。"
-    override val noDiagnostics = "暂无诊断信息。"
-    override val noSkillsDiscovered = "当前工作区未发现 Skills。"
+    override val noLspActive = "暂无"
+    override val noDiagnostics = "无诊断信息"
+    override val noSkillsDiscovered = "暂无"
     override val viewSkillMd = "查看 SKILL.md"
     override val invokeSkill = "调用"
     override val skillDiscoveryErrors = "Skill 加载错误"
@@ -731,7 +746,9 @@ object ZhCnStrings : AppStrings {
     override val defaultSmall = "默认 Small"
     override val workspaceScope = "当前工作区"
     override val globalScope = "全局配置"
-    override val searchModelPlaceholder = "搜索 Provider 或模型名称..."
+    override val searchModelPlaceholder = "筛选模型..."
+    override val noConfiguredProviders = "暂无已配置 Key 的 Provider"
+    override val goToProviders = "前往配置 Provider"
     override val selectModelTitle: (String) -> String = { "配置 $it" }
     override val reasoningEffort = "推理强度 (Effort)"
     override val enableThinkingMode = "开启深度思考 (Thinking)"
@@ -749,8 +766,8 @@ object ZhCnStrings : AppStrings {
     override val statusApiKeySet = "已配置 Key"
     override val statusNotConfigured = "未配置"
     override val projectInitAndAgent = "项目初始化与 Agent"
-    override val projectNeedsInitMsg = "项目尚未初始化（AGENTS.md / 上下文）。"
-    override val projectInitializedMsg = "项目已完成初始化。"
+    override val projectNeedsInitMsg = "未初始化"
+    override val projectInitializedMsg = "已初始化"
     override val runInitPrompt = "执行初始化提示词"
     override val markInited = "标记已初始化"
     override val initAgent = "初始化 Agent"
@@ -826,6 +843,11 @@ object ZhCnStrings : AppStrings {
     override val cmdSkillBadge = "技能"
     override val cmdMcpPromptBadge = "MCP"
     override val cmdSystemBadge = "系统"
+    override val collapseSidebar = "收起左侧栏"
+    override val expandSidebar = "展开左侧栏"
+    override val reconnectNow = "立即重连"
+    override val sseDisconnectedBanner: (String) -> String = { "实时长连接已断开：$it" }
+    override val ssePausedBackground = "后台已暂停长连接以省电"
 }
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {

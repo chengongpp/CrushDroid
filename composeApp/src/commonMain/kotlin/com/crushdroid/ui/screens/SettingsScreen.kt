@@ -11,12 +11,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.crushdroid.api.*
 import com.crushdroid.i18n.AppLanguage
@@ -27,6 +29,7 @@ import com.crushdroid.ui.components.CodeBlockView
 import com.crushdroid.ui.components.ThemeSwatchRow
 import com.crushdroid.ui.theme.CrushThemes
 import com.crushdroid.ui.theme.LocalCrushPalette
+import com.crushdroid.ui.theme.LocalCrushTextStyles
 import kotlinx.serialization.encodeToString
 
 private val PrettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
@@ -95,7 +98,11 @@ fun SettingsScreen(
         }
 
         when (section) {
-            SettingsSection.MODELS -> ModelsSection(state, store)
+            SettingsSection.MODELS -> ModelsSection(
+                state = state,
+                store = store,
+                onNavigateToProviders = { section = SettingsSection.PROVIDERS },
+            )
             SettingsSection.PROVIDERS -> ProvidersSection(state, store)
             SettingsSection.CONFIG -> ConfigSection(state, store)
             SettingsSection.LOGS -> EventLogSection(state)
@@ -107,52 +114,133 @@ fun SettingsScreen(
 private fun ModelsSection(
     state: CrushUiState,
     store: CrushStore,
+    onNavigateToProviders: () -> Unit,
 ) {
     val palette = LocalCrushPalette.current
+    val styles = LocalCrushTextStyles.current
     val s = LocalStrings.current
-    var target by remember { mutableStateOf("session") }
-    var configScope by remember { mutableStateOf(ConfigScope.WORKSPACE) }
+    val hasDefaultLarge = state.activeWorkspace?.config?.models?.get("large") != null
+    var target by remember(hasDefaultLarge) { mutableStateOf(if (hasDefaultLarge) "session" else "large") }
+    var configScope by remember { mutableStateOf(ConfigScope.GLOBAL) }
     var search by remember { mutableStateOf("") }
     var configuringPair by remember { mutableStateOf<Pair<CatwalkProvider, CatwalkModel>?>(null) }
+    val expandedProviderIds = remember { mutableStateMapOf<String, Boolean>() }
 
     val configuredProviders = state.activeWorkspace?.config?.providers.orEmpty()
+    val large = state.activeWorkspace?.config?.models?.get("large")
+    val small = state.activeWorkspace?.config?.models?.get("small")
+    val sess = state.activeAgentSession?.modelCfg
+    val activeSelected = when (target) {
+        "session" -> sess ?: large
+        "small" -> small
+        else -> large
+    }
+
+    // Only keep providers that have an active API key or OAuth credential configured
+    val configuredCatalog = remember(state.providers, configuredProviders) {
+        val configuredIds = buildSet {
+            configuredProviders.forEach { (id, cfg) ->
+                if (!cfg.disable && (cfg.apiKey.isNotBlank() || cfg.oauth != null)) add(id)
+            }
+            state.providers.forEach { prov ->
+                if (prov.apiKey.isNotBlank() && configuredProviders[prov.id]?.disable != true) add(prov.id)
+            }
+        }
+        val catalogById = state.providers.associateBy { it.id }
+        val fromCatalog = state.providers
+            .filter { it.id in configuredIds }
+            .map { prov ->
+                val extraModels = configuredProviders[prov.id]?.models.orEmpty()
+                if (extraModels.isEmpty()) prov
+                else prov.copy(models = (prov.models + extraModels).distinctBy { it.id })
+            }
+        val customOnly = configuredProviders
+            .filter { (id, _) -> id in configuredIds && id !in catalogById }
+            .map { (id, cfg) ->
+                CatwalkProvider(
+                    id = id,
+                    name = cfg.name.ifBlank { id },
+                    type = cfg.type,
+                    models = cfg.models,
+                )
+            }
+        (fromCatalog + customOnly)
+            .filter { it.models.isNotEmpty() }
+            .sortedBy { it.name.ifBlank { it.id }.lowercase() }
+    }
+
+    val groupedProviders = remember(configuredCatalog, search) {
+        val q = search.trim()
+        if (q.isEmpty()) {
+            configuredCatalog.map { it to it.models }
+        } else {
+            configuredCatalog.mapNotNull { prov ->
+                val provMatches = prov.name.contains(q, ignoreCase = true) || prov.id.contains(q, ignoreCase = true)
+                val models = if (provMatches) prov.models else prov.models.filter { m ->
+                    m.id.contains(q, ignoreCase = true) || m.name.contains(q, ignoreCase = true)
+                }
+                if (models.isEmpty()) null else prov to models
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Compact Current Assignment Bar
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.bgLeastVisible, RoundedCornerShape(4.dp))
                     .border(1.dp, palette.separator, RoundedCornerShape(4.dp))
-                    .padding(10.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(s.currentAssignment, style = MaterialTheme.typography.titleMedium)
-                val large = state.activeWorkspace?.config?.models?.get("large")
-                val small = state.activeWorkspace?.config?.models?.get("small")
-                val sess = state.activeAgentSession?.modelCfg
-                Text(
-                    "${s.sessionModelLabel}: ${sess?.let { "${it.provider}/${it.model}" } ?: s.inheritsLarge}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.accent,
-                )
-                Text(
-                    "${s.largeModelLabel}: ${large?.let { "${it.provider}/${it.model}" } ?: s.unsetLabel}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.fgSubtle,
-                )
-                Text(
-                    "${s.smallModelLabel}: ${small?.let { "${it.provider}/${it.model}" } ?: s.unsetLabel}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.fgSubtle,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(s.sessionModelLabel, style = MaterialTheme.typography.labelSmall, color = palette.fgMoreSubtle)
+                    Text(
+                        text = sess?.let { "${it.provider}/${it.model}" }
+                            ?: large?.let { "${it.provider}/${it.model}" }
+                            ?: s.unsetLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "L: ${large?.model ?: "—"}",
+                        style = styles.metaFooter,
+                        color = palette.fgSubtle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "S: ${small?.model ?: "—"}",
+                        style = styles.metaFooter,
+                        color = palette.fgSubtle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
+        // Target + Scope + Search Controls
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -179,74 +267,156 @@ private fun ModelsSection(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text(s.searchModelPlaceholder) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        val allProviders = if (state.providers.isNotEmpty()) state.providers else {
-            configuredProviders.map { (id, cfg) ->
-                CatwalkProvider(id = id, name = cfg.name.ifBlank { id }, type = cfg.type, models = cfg.models)
-            }
-        }
-
-        val matchingPairs = allProviders.flatMap { prov ->
-            prov.models.filter { m ->
-                search.isBlank() ||
-                    m.id.contains(search, ignoreCase = true) ||
-                    m.name.contains(search, ignoreCase = true) ||
-                    prov.name.contains(search, ignoreCase = true) ||
-                    prov.id.contains(search, ignoreCase = true)
-            }.map { prov to it }
-        }.take(120)
-
-        items(matchingPairs, key = { "${it.first.id}:${it.second.id}" }) { (prov, model) ->
-            val hasCred = configuredProviders[prov.id]?.let { it.apiKey.isNotBlank() || it.oauth != null } == true
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.bgLeastVisible, RoundedCornerShape(4.dp))
-                    .border(1.dp, palette.separator, RoundedCornerShape(4.dp))
-                    .clickable { configuringPair = prov to model }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(model.name.ifBlank { model.id }, style = MaterialTheme.typography.bodyMedium, color = palette.fgBase)
-                    Text("${prov.name.ifBlank { prov.id }} · ${model.id}", style = MaterialTheme.typography.labelSmall, color = palette.fgSubtle)
-                    val meta = buildList {
-                        if (model.contextWindow > 0) add("${model.contextWindow / 1000}k ctx")
-                        if (model.capabilities?.vision == true) add("vision")
-                        if (model.reasoning?.effortLevels?.isNotEmpty() == true) add("reasoning")
-                    }
-                    if (meta.isNotEmpty() || hasCred) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            if (hasCred) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CheckCircle,
-                                    contentDescription = null,
-                                    tint = palette.success,
-                                    modifier = Modifier.size(12.dp),
-                                )
+                if (configuredCatalog.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text(s.searchModelPlaceholder) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (search.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { search = "" }, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Outlined.Close, null, modifier = Modifier.size(15.dp))
+                                }
                             }
-                            if (meta.isNotEmpty()) {
-                                Text(meta.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = palette.accent)
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        if (configuredCatalog.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Key,
+                        contentDescription = null,
+                        tint = palette.fgMoreSubtle,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Text(s.noConfiguredProviders, style = MaterialTheme.typography.bodySmall, color = palette.fgSubtle)
+                    FilledTonalButton(
+                        onClick = onNavigateToProviders,
+                        shape = RoundedCornerShape(4.dp),
+                    ) {
+                        Text(s.goToProviders)
+                    }
+                }
+            }
+        } else {
+            groupedProviders.forEach { (prov, models) ->
+                val isExpanded = search.isNotBlank() ||
+                    (expandedProviderIds[prov.id] ?: (prov.id == activeSelected?.provider || groupedProviders.size <= 3))
+
+                item(key = "prov-hdr:${prov.id}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.bgLeastVisible, RoundedCornerShape(4.dp))
+                            .border(1.dp, palette.separator, RoundedCornerShape(4.dp))
+                            .clickable { expandedProviderIds[prov.id] = !isExpanded }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = palette.fgSubtle,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = prov.name.ifBlank { prov.id },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.fgBase,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${models.size}",
+                            style = styles.tabularStat,
+                            color = palette.fgMoreSubtle,
+                        )
+                    }
+                }
+
+                if (isExpanded) {
+                    items(models, key = { "model:${prov.id}:${it.id}" }) { model ->
+                        val isCurrent = activeSelected?.provider == prov.id && activeSelected.model == model.id
+                        val displayName = model.name.ifBlank { model.id }
+                        val meta = buildList {
+                            if (model.contextWindow > 0) add("${model.contextWindow / 1000}k")
+                            if (model.capabilities?.vision == true) add("vision")
+                            if (model.reasoning?.effortLevels?.isNotEmpty() == true) add("reasoning")
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp)
+                                .background(
+                                    if (isCurrent) palette.primary.copy(alpha = 0.14f) else palette.bgBase,
+                                    RoundedCornerShape(4.dp),
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isCurrent) palette.primary.copy(alpha = 0.55f) else palette.separator.copy(alpha = 0.65f),
+                                    RoundedCornerShape(4.dp),
+                                )
+                                .clickable { configuringPair = prov to model }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isCurrent) palette.accent else palette.fgBase,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val sub = buildList {
+                                    if (model.id != displayName) add(model.id)
+                                    if (meta.isNotEmpty()) add(meta.joinToString(" · "))
+                                }.joinToString(" · ")
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = styles.metaFooter,
+                                        color = palette.fgMoreSubtle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = palette.fgMoreSubtle,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
                 }
-                Icon(Icons.Outlined.ChevronRight, null, tint = palette.fgMoreSubtle, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -433,12 +603,16 @@ private fun ProvidersSection(
         item {
             Text(s.availableProvidersCount(state.providers.size), style = MaterialTheme.typography.titleMedium)
         }
-        items(state.providers, key = { it.id }) { prov ->
+        val sortedProviders = state.providers.sortedByDescending { prov ->
+            val cfg = state.activeWorkspace?.config?.providers?.get(prov.id)
+            (cfg?.oauth != null || !cfg?.apiKey.isNullOrBlank() || prov.apiKey.isNotBlank()) && cfg?.disable != true
+        }
+        items(sortedProviders, key = { it.id }) { prov ->
             val configured = state.activeWorkspace?.config?.providers?.get(prov.id)
             val status = when {
                 configured?.oauth != null -> s.statusOAuth
-                !configured?.apiKey.isNullOrBlank() -> s.statusApiKeySet
-                else -> s.statusNotConfigured
+                !configured?.apiKey.isNullOrBlank() || prov.apiKey.isNotBlank() -> s.statusApiKeySet
+                else -> null
             }
             Row(
                 modifier = Modifier
@@ -456,13 +630,15 @@ private fun ProvidersSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(prov.name.ifBlank { prov.id }, style = MaterialTheme.typography.bodyMedium)
-                    Text("${prov.id} · ${prov.models.size} models", style = MaterialTheme.typography.labelSmall, color = palette.fgSubtle)
+                    Text("${prov.id} · ${prov.models.size}", style = MaterialTheme.typography.labelSmall, color = palette.fgSubtle)
                 }
-                Text(
-                    text = status,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (status == s.statusNotConfigured) palette.fgMoreSubtle else palette.success,
-                )
+                if (status != null) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.success,
+                    )
+                }
             }
         }
     }

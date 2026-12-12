@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.crushdroid.platform.AndroidPlatformBridge
 import com.crushdroid.platform.PickedFile
+import com.crushdroid.state.CrushStore
 import com.crushdroid.ui.CrushApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        // Retain store across configuration changes (fold/unfold, rotation) to avoid re-creating SSE streams
+        private var retainedStore: CrushStore? = null
+    }
+
+    private lateinit var store: CrushStore
     private var pendingPickCallback: ((List<PickedFile>) -> Unit)? = null
 
     private val openDocumentsLauncher =
@@ -48,9 +55,21 @@ class MainActivity : ComponentActivity() {
             },
         )
 
+        store = retainedStore ?: CrushStore().also { retainedStore = it }
+
         setContent {
-            CrushApp()
+            CrushApp(store = store)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        store.onAppForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        store.onAppBackground()
     }
 
     private fun readPickedFile(uri: Uri): PickedFile? = runCatching {
