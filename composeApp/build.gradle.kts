@@ -73,12 +73,25 @@ android {
     namespace = "com.crushdroid"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
+    val abiFilterProp = (findProperty("abiFilter") as? String)?.trim().orEmpty()
+    val versionCodeProp = (findProperty("versionCode") as? String)?.toIntOrNull()
+    val versionNameProp = (findProperty("versionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
     defaultConfig {
         applicationId = "com.crushdroid.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = versionCodeProp ?: 1
+        versionName = versionNameProp ?: "1.0.0"
+
+        if (abiFilterProp.isNotEmpty()) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(
+                    abiFilterProp.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                )
+            }
+        }
     }
 
     packaging {
@@ -88,15 +101,27 @@ android {
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
-    val releaseSigningConfig = if (keystorePropsFile.exists()) {
-        val props = Properties().apply { keystorePropsFile.inputStream().use { load(it) } }
-        signingConfigs.create("release") {
-            storeFile = file(props.getProperty("storeFile"))
-            storePassword = props.getProperty("storePassword")
-            keyAlias = props.getProperty("keyAlias")
-            keyPassword = props.getProperty("keyPassword")
+    val envStoreFile = System.getenv("SIGNING_STORE_FILE")?.takeIf { it.isNotBlank() }
+    val releaseSigningConfig = when {
+        envStoreFile != null -> {
+            signingConfigs.create("release") {
+                storeFile = file(envStoreFile)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD").orEmpty()
+            }
         }
-    } else null
+        keystorePropsFile.exists() -> {
+            val props = Properties().apply { keystorePropsFile.inputStream().use { load(it) } }
+            signingConfigs.create("release") {
+                storeFile = file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+        else -> null
+    }
 
     buildTypes {
         getByName("release") {
