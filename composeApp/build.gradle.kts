@@ -82,7 +82,7 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = versionCodeProp ?: 1
-        versionName = versionNameProp ?: "1.0.0"
+        versionName = versionNameProp ?: "0.1.0"
 
         if (abiFilterProp.isNotEmpty()) {
             ndk {
@@ -145,7 +145,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "CrushDroid"
-            packageVersion = "1.0.0"
+            packageVersion = "0.1.0"
         }
     }
 }

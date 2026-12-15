@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Optional versionName override (e.g. 1.0.1)"
+        description: "Optional versionName override (e.g. 0.1.1)"
         required: false
         default: ""
 
@@ -103,7 +103,7 @@ jobs:
             FILE_TAG="v${VER_NAME}"
           else
             SHORT_SHA="${GITHUB_SHA::7}"
-            VER_NAME="1.0.0-${SHORT_SHA}"
+            VER_NAME="0.1.0-${SHORT_SHA}"
             FILE_TAG="${SHORT_SHA}"
           fi
           echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
