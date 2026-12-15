@@ -27,8 +27,17 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init --object-format=sha256
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          if ! git -c "http.extraheader=AUTHORIZATION: basic ${AUTH_B64}" fetch --no-tags --depth=1 origin "${GITHUB_SHA}"; then
+            git -c "http.extraheader=AUTHORIZATION: basic ${AUTH_B64}" fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          fi
+          git checkout --detach FETCH_HEAD
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
