@@ -145,7 +145,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "CrushDroid"
-            packageVersion = "0.1.0"
+            // Compose Desktop DMG/MSI packaging requires MAJOR >= 1
+            packageVersion = "1.0.0"
         }
     }
 }

@@ -307,6 +307,113 @@ interface AppStrings {
     val showHiddenFolders: String
     val browsePathAction: String
     val openServerCwd: String
+    // Bot Coordinator Mode
+    val botCoordinatorTitle: String
+    val botTabChat: String
+    val botTabSpaces: String
+    val botTabLedger: String
+    val botTabStatus: String
+    val botReadyTitle: String
+    val botReadyHint: String
+    val botAskPlaceholder: String
+    val botSteerPlaceholder: String
+    val botSteeredNotice: String
+    val botTurnCancelled: String
+    val botCompactDone: String
+    val botCompactedNotice: (Int, Int) -> String
+    val botEmergencyRebuildNotice: (String) -> String
+    val botContextResetNotice: String
+    val botBackupCreated: String
+    val botInitializedNotice: String
+    val botSpaceCreated: String
+    val botSpaceUpdated: String
+    val botContextSaved: String
+    val botContextConflict: String
+    val botTaskCompleted: String
+    val botLedgerAdded: String
+    val botLedgerUpdated: String
+    val botLedgerClosed: String
+    val botMemorySaved: String
+    val botWorkingLabel: String
+    val botTaskReportBadge: String
+    val botQuotePrefix: String
+    val botSearchPlaceholder: String
+    val botSearchNoHits: String
+    val botAskUserTitle: String
+    val botCustomAnswerLabel: String
+    val botCmdCompactDesc: String
+    val botCmdResetDesc: String
+    val botCmdBackupDesc: String
+    val botCmdSearchDesc: String
+    val botCmdSpacesDesc: String
+    val botCmdLedgerDesc: String
+    val botCmdStatusDesc: String
+    val botCmdCancelDesc: String
+    val botSpacesSubtab: String
+    val botTasksSubtab: String
+    val botNewSpace: String
+    val botEditSpace: String
+    val botSpaceName: String
+    val botSpaceGoal: String
+    val botSpaceColor: String
+    val botSpaceProjects: String
+    val botSpaceContextTitle: String
+    val botSpaceContextHint: String
+    val botNoSpaces: String
+    val botNoTasks: String
+    val botFilterAll: String
+    val botFilterOpen: String
+    val botFilterClosed: String
+    val botMarkComplete: String
+    val botInspectSession: String
+    val botDeliverables: String
+    val botEvidence: String
+    val botDoneWhen: String
+    val botConclusion: String
+    val botLedgerSubtab: String
+    val botMemorySubtab: String
+    val botAddLedger: String
+    val botEditLedger: String
+    val botLedgerKindLabel: String
+    val botLedgerScopeLabel: String
+    val botLedgerTextLabel: String
+    val botLedgerReplacesLabel: String
+    val botLedgerActiveFilter: String
+    val botLedgerClosedFilter: String
+    val botNoLedgerEntries: String
+    val botCloseEntry: String
+    val botCloseNoteOptional: String
+    val botMemoryEnabledBadge: String
+    val botMemoryDisabledBadge: String
+    val botMemoryEditHint: String
+    val botMemoryPlaceholder: String
+    val botPreviewMode: String
+    val botEditMode: String
+    val botContextBudgetTitle: String
+    val botPromptLayersTitle: String
+    val botFeatureFlagsTitle: String
+    val botMaintenanceTitle: String
+    val botCompactSegment: String
+    val botCompactSegmentDesc: String
+    val botResetContext: String
+    val botResetContextDesc: String
+    val botCreateBackup: String
+    val botCreateBackupDesc: String
+    val botInitializeFresh: String
+    val botInitializeFreshDesc: String
+    val botInitializeConfirmTitle: String
+    val botInitializeConfirmBody: String
+    val botLastBackupLabel: String
+    val botLayerSystem: String
+    val botLayerMemory: String
+    val botLayerHandoff: String
+    val botLayerRetained: String
+    val botLayerActive: String
+    val botReloadLatest: String
+    val botThinkingCount: (Int) -> String
+    val botToolCallsCount: (Int) -> String
+    val botToolInputLabel: String
+    val botToolOutputLabel: String
 }
 
 object EnStrings : AppStrings {
@@ -590,6 +697,113 @@ object EnStrings : AppStrings {
     override val showHiddenFolders = "Hidden folders"
     override val browsePathAction = "Browse"
     override val openServerCwd = "Open server directory (.)"
+    // Bot Coordinator Mode
+    override val botCoordinatorTitle = "Bot Coordinator"
+    override val botTabChat = "Bot"
+    override val botTabSpaces = "Spaces"
+    override val botTabLedger = "Ledger"
+    override val botTabStatus = "Status"
+    override val botReadyTitle = "Bot Coordinator Ready"
+    override val botReadyHint = "Delegate tasks across projects, organize worklines in Spaces, and track cross-turn constraints."
+    override val botAskPlaceholder = "Message Bot Coordinator... (/ for commands)"
+    override val botSteerPlaceholder = "Steer active turn..."
+    override val botSteeredNotice = "Message injected as mid-turn steer"
+    override val botTurnCancelled = "Bot turn cancelled"
+    override val botCompactDone = "Segment compacted"
+    override val botCompactedNotice: (Int, Int) -> String = { before, after -> "Compacted: ${before / 1000}k → ${after / 1000}k tok" }
+    override val botEmergencyRebuildNotice: (String) -> String = { "Emergency segment rebuild ($it)" }
+    override val botContextResetNotice = "Context reset (history preserved for search)"
+    override val botBackupCreated = "Online backup snapshot created"
+    override val botInitializedNotice = "Bot backed up and initialized fresh"
+    override val botSpaceCreated = "Task space created"
+    override val botSpaceUpdated = "Task space updated"
+    override val botContextSaved = "context.md saved (will sync next turn)"
+    override val botContextConflict = "Revision conflict: context.md changed on server. Reload first."
+    override val botTaskCompleted = "Task marked completed"
+    override val botLedgerAdded = "Ledger entry added"
+    override val botLedgerUpdated = "Ledger entry updated"
+    override val botLedgerClosed = "Ledger entry closed"
+    override val botMemorySaved = "MEMORY.md saved"
+    override val botWorkingLabel = "Bot coordinating"
+    override val botTaskReportBadge = "TASK REPORT"
+    override val botQuotePrefix = "Re: "
+    override val botSearchPlaceholder = "Search full Bot history (supports OR)..."
+    override val botSearchNoHits = "No matching messages found"
+    override val botAskUserTitle = "Bot Coordinator Question"
+    override val botCustomAnswerLabel = "Your response"
+    override val botCmdCompactDesc = "Run synchronous segment compaction now"
+    override val botCmdResetDesc = "Zero-LLM context reset (preserves searchable history)"
+    override val botCmdBackupDesc = "Create an online backup snapshot"
+    override val botCmdSearchDesc = "Search archived and active Bot messages"
+    override val botCmdSpacesDesc = "Open task spaces & delegated tasks"
+    override val botCmdLedgerDesc = "Open working-state ledger & MEMORY.md"
+    override val botCmdStatusDesc = "Inspect context budget layers & maintenance"
+    override val botCmdCancelDesc = "Cancel active Bot coordinator turn"
+    override val botSpacesSubtab = "Spaces"
+    override val botTasksSubtab = "Tasks"
+    override val botNewSpace = "New Space"
+    override val botEditSpace = "Edit Space"
+    override val botSpaceName = "Space Name"
+    override val botSpaceGoal = "Goal"
+    override val botSpaceColor = "Color tag (optional)"
+    override val botSpaceProjects = "Project paths (one per line)"
+    override val botSpaceContextTitle = "context.md Brief"
+    override val botSpaceContextHint = "Edits trigger a delta notice on the Bot's next turn."
+    override val botNoSpaces = "No task spaces yet"
+    override val botNoTasks = "No delegated tasks"
+    override val botFilterAll = "All"
+    override val botFilterOpen = "Open"
+    override val botFilterClosed = "Closed"
+    override val botMarkComplete = "Mark Complete"
+    override val botInspectSession = "Open Session"
+    override val botDeliverables = "Deliverables"
+    override val botEvidence = "Evidence"
+    override val botDoneWhen = "Done When"
+    override val botConclusion = "Conclusion"
+    override val botLedgerSubtab = "Ledger"
+    override val botMemorySubtab = "MEMORY.md"
+    override val botAddLedger = "Add Entry"
+    override val botEditLedger = "Edit Entry"
+    override val botLedgerKindLabel = "Kind"
+    override val botLedgerScopeLabel = "Scope"
+    override val botLedgerTextLabel = "Content"
+    override val botLedgerReplacesLabel = "Replaces (for corrections)"
+    override val botLedgerActiveFilter = "Active"
+    override val botLedgerClosedFilter = "Closed"
+    override val botNoLedgerEntries = "No working-state ledger entries"
+    override val botCloseEntry = "Close Entry"
+    override val botCloseNoteOptional = "Resolution note (optional)"
+    override val botMemoryEnabledBadge = "ENABLED"
+    override val botMemoryDisabledBadge = "DISABLED"
+    override val botMemoryEditHint = "Saving refreshes the frozen prompt prefix on the next turn."
+    override val botMemoryPlaceholder = "Long-term preferences and facts in Markdown..."
+    override val botPreviewMode = "Preview"
+    override val botEditMode = "Edit"
+    override val botContextBudgetTitle = "Context Budget"
+    override val botPromptLayersTitle = "Prompt Layers"
+    override val botFeatureFlagsTitle = "Coordinator Flags"
+    override val botMaintenanceTitle = "Context & Backup"
+    override val botCompactSegment = "Compact Segment"
+    override val botCompactSegmentDesc = "Summarize active segment into a handoff header now"
+    override val botResetContext = "Reset Context (/new-bot)"
+    override val botResetContextDesc = "Zero-LLM fresh segment; full history remains searchable"
+    override val botCreateBackup = "Online Backup"
+    override val botCreateBackupDesc = "Snapshot SQLite, spaces/, and memory/ to backups/"
+    override val botInitializeFresh = "Initialize Fresh Bot"
+    override val botInitializeFreshDesc = "Back up everything, then start a brand-new main conversation"
+    override val botInitializeConfirmTitle = "Initialize Fresh Bot?"
+    override val botInitializeConfirmBody = "This will create a backup first, then clear schedules and working-state ledger and start a new main conversation."
+    override val botLastBackupLabel = "Latest Backup"
+    override val botLayerSystem = "System"
+    override val botLayerMemory = "Memory"
+    override val botLayerHandoff = "Handoff"
+    override val botLayerRetained = "Retained"
+    override val botLayerActive = "Active"
+    override val botReloadLatest = "Reload Latest"
+    override val botThinkingCount: (Int) -> String = { if (it <= 1) "Thinking" else "Thinking ($it)" }
+    override val botToolCallsCount: (Int) -> String = { if (it == 1) "1 tool call" else "$it tool calls" }
+    override val botToolInputLabel = "Input"
+    override val botToolOutputLabel = "Output"
 }
 
 object ZhCnStrings : AppStrings {
@@ -873,6 +1087,113 @@ object ZhCnStrings : AppStrings {
     override val showHiddenFolders = "显示隐藏目录"
     override val browsePathAction = "浏览"
     override val openServerCwd = "打开服务器当前目录 (.)"
+    // Bot Mode
+    override val botCoordinatorTitle = "Bot"
+    override val botTabChat = "对话"
+    override val botTabSpaces = "事项"
+    override val botTabLedger = "记忆"
+    override val botTabStatus = "状态"
+    override val botReadyTitle = "Bot 已就绪"
+    override val botReadyHint = "跨项目委派执行任务、用事项空间沉淀上下文、用记忆维护跨轮次约定。"
+    override val botAskPlaceholder = "向 Bot 发消息...（输入 / 打开命令，Ctrl+Enter 发送）"
+    override val botSteerPlaceholder = "向进行中的轮次追加引导..."
+    override val botSteeredNotice = "已作为轮次中引导消息注入"
+    override val botTurnCancelled = "已取消当前 Bot 轮次"
+    override val botCompactDone = "分段压缩完成"
+    override val botCompactedNotice: (Int, Int) -> String = { before, after -> "已完成分段压缩：${before / 1000}k → ${after / 1000}k tok" }
+    override val botEmergencyRebuildNotice: (String) -> String = { "已触发紧急零模型重建（$it）" }
+    override val botContextResetNotice = "上下文已重置（历史消息仍可检索）"
+    override val botBackupCreated = "在线备份快照已创建"
+    override val botInitializedNotice = "已备份并重新初始化 Bot 主会话"
+    override val botSpaceCreated = "事项空间已创建"
+    override val botSpaceUpdated = "事项空间已更新"
+    override val botContextSaved = "context.md 已保存（下轮生效）"
+    override val botContextConflict = "版本冲突：服务端 context.md 已被修改，请先重新加载。"
+    override val botTaskCompleted = "任务已标记为完成"
+    override val botLedgerAdded = "已添加记忆条目"
+    override val botLedgerUpdated = "已更新记忆条目"
+    override val botLedgerClosed = "已关闭记忆条目"
+    override val botMemorySaved = "MEMORY.md 已保存"
+    override val botWorkingLabel = "Bot 处理中"
+    override val botTaskReportBadge = "任务汇报"
+    override val botQuotePrefix = "回复："
+    override val botSearchPlaceholder = "检索全部历史对话（支持 OR）..."
+    override val botSearchNoHits = "未找到匹配的历史消息"
+    override val botAskUserTitle = "Bot 提问"
+    override val botCustomAnswerLabel = "输入你的回复"
+    override val botCmdCompactDesc = "立即执行同步分段压缩"
+    override val botCmdResetDesc = "零 LLM 手动重置上下文（保留历史检索）"
+    override val botCmdBackupDesc = "创建 SQLite、事项与记忆在线备份"
+    override val botCmdSearchDesc = "全文检索归档与当前历史消息"
+    override val botCmdSpacesDesc = "查看事项空间与委派任务"
+    override val botCmdLedgerDesc = "管理工作记忆与 MEMORY.md"
+    override val botCmdStatusDesc = "查看上下文预算分层与维护操作"
+    override val botCmdCancelDesc = "取消当前正在运行的 Bot 轮次"
+    override val botSpacesSubtab = "事项空间"
+    override val botTasksSubtab = "委派任务"
+    override val botNewSpace = "新建事项"
+    override val botEditSpace = "编辑事项"
+    override val botSpaceName = "事项名称"
+    override val botSpaceGoal = "目标说明"
+    override val botSpaceColor = "颜色标记（可选）"
+    override val botSpaceProjects = "关联项目路径（每行一个）"
+    override val botSpaceContextTitle = "context.md 简报"
+    override val botSpaceContextHint = "保存后将在 Bot 下一轮对话自动触发增量变更通知。"
+    override val botNoSpaces = "暂无事项空间"
+    override val botNoTasks = "暂无委派任务"
+    override val botFilterAll = "全部"
+    override val botFilterOpen = "进行中"
+    override val botFilterClosed = "已结束"
+    override val botMarkComplete = "标记完成"
+    override val botInspectSession = "进入会话"
+    override val botDeliverables = "交付产物"
+    override val botEvidence = "核对材料"
+    override val botDoneWhen = "验收标准"
+    override val botConclusion = "结论总结"
+    override val botLedgerSubtab = "工作记忆"
+    override val botMemorySubtab = "MEMORY.md"
+    override val botAddLedger = "新增记忆"
+    override val botEditLedger = "编辑记忆"
+    override val botLedgerKindLabel = "类型"
+    override val botLedgerScopeLabel = "作用域"
+    override val botLedgerTextLabel = "记忆内容"
+    override val botLedgerReplacesLabel = "替代旧行为（仅纠偏类型）"
+    override val botLedgerActiveFilter = "生效中"
+    override val botLedgerClosedFilter = "已关闭"
+    override val botNoLedgerEntries = "暂无工作记忆条目"
+    override val botCloseEntry = "关闭记忆"
+    override val botCloseNoteOptional = "解决备注（可选）"
+    override val botMemoryEnabledBadge = "已启用"
+    override val botMemoryDisabledBadge = "未启用"
+    override val botMemoryEditHint = "保存后将在下一轮触发仅刷新系统提示词的前缀更新。"
+    override val botMemoryPlaceholder = "使用 Markdown 编写长期记忆与偏好..."
+    override val botPreviewMode = "预览"
+    override val botEditMode = "编辑"
+    override val botContextBudgetTitle = "上下文预算"
+    override val botPromptLayersTitle = "提示词分层"
+    override val botFeatureFlagsTitle = "Bot 特性开关"
+    override val botMaintenanceTitle = "上下文与备份维护"
+    override val botCompactSegment = "手动分段压缩"
+    override val botCompactSegmentDesc = "立即将当前活跃段总结为交接摘要"
+    override val botResetContext = "重置上下文 (/new-bot)"
+    override val botResetContextDesc = "零模型消耗开启新段，全部历史消息保留可搜"
+    override val botCreateBackup = "创建在线备份"
+    override val botCreateBackupDesc = "在线快照 SQLite、spaces/ 与 memory/ 至 backups/"
+    override val botInitializeFresh = "重新初始化 Bot"
+    override val botInitializeFreshDesc = "先完整备份，再清空工作记忆/定时任务并开启全新主会话"
+    override val botInitializeConfirmTitle = "确认重新初始化 Bot？"
+    override val botInitializeConfirmBody = "将先自动创建完整备份，随后清空工作记忆与定时任务并开启全新的主会话。"
+    override val botLastBackupLabel = "最近备份"
+    override val botLayerSystem = "系统提示"
+    override val botLayerMemory = "长期记忆"
+    override val botLayerHandoff = "交接摘要"
+    override val botLayerRetained = "保留前缀"
+    override val botLayerActive = "活跃对话"
+    override val botReloadLatest = "重新加载最新"
+    override val botThinkingCount: (Int) -> String = { if (it <= 1) "思考过程" else "思考过程 ($it)" }
+    override val botToolCallsCount: (Int) -> String = { "工具调用 ($it)" }
+    override val botToolInputLabel = "参数"
+    override val botToolOutputLabel = "返回"
 }
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {

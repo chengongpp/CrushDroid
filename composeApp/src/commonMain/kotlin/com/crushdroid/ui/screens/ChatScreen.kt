@@ -27,6 +27,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -823,6 +829,31 @@ fun ChatScreen(
                 }
             }
 
+            val canSend = state.composerDraft.isNotBlank() || state.pendingAttachments.isNotEmpty()
+            val submitComposer: () -> Unit = {
+                if (canSend) {
+                    val text = state.composerDraft
+                    val trimmed = text.trim()
+                    val matchedSlash = if (!shellMode && trimmed.startsWith("/") && !trimmed.contains(' ') && !trimmed.contains('\n')) {
+                        val key = trimmed.removePrefix("/")
+                        slashCommands.firstOrNull {
+                            it.name.equals(key, ignoreCase = true) ||
+                                it.aliases.any { a -> a.equals(key, ignoreCase = true) }
+                        }
+                    } else null
+
+                    if (matchedSlash != null) {
+                        store.updateComposerDraft("")
+                        matchedSlash.action()
+                    } else if (shellMode || text.trimStart().startsWith("!")) {
+                        val cmd = text.trimStart().removePrefix("!").trim()
+                        store.runBangShellCommand(cmd)
+                    } else {
+                        store.sendPrompt(text)
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -856,7 +887,19 @@ fun ChatScreen(
                     textStyle = (if (shellMode) styles.codeBlock else MaterialTheme.typography.bodyMedium).copy(color = palette.fgBase),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown &&
+                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                keyEvent.isCtrlPressed
+                            ) {
+                                submitComposer()
+                                true
+                            } else {
+                                false
+                            }
+                        },
                 )
             }
 
@@ -873,7 +916,6 @@ fun ChatScreen(
                 }
             }
 
-            val canSend = state.composerDraft.isNotBlank() || state.pendingAttachments.isNotEmpty()
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -885,28 +927,7 @@ fun ChatScreen(
                             else -> palette.primary
                         },
                     )
-                    .clickable(enabled = canSend) {
-                        val text = state.composerDraft
-                        val trimmed = text.trim()
-                        if (!shellMode && trimmed.startsWith("/") && !trimmed.contains(' ') && !trimmed.contains('\n')) {
-                            val key = trimmed.removePrefix("/")
-                            val exact = slashCommands.firstOrNull {
-                                it.name.equals(key, ignoreCase = true) ||
-                                    it.aliases.any { a -> a.equals(key, ignoreCase = true) }
-                            }
-                            if (exact != null) {
-                                store.updateComposerDraft("")
-                                exact.action()
-                                return@clickable
-                            }
-                        }
-                        if (shellMode || text.trimStart().startsWith("!")) {
-                            val cmd = text.trimStart().removePrefix("!").trim()
-                            store.runBangShellCommand(cmd)
-                        } else {
-                            store.sendPrompt(text)
-                        }
-                    },
+                    .clickable(enabled = canSend) { submitComposer() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

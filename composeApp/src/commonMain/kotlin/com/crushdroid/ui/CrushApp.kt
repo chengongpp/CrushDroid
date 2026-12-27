@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -26,10 +27,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.crushdroid.i18n.LocalStrings
 import com.crushdroid.i18n.stringsFor
+import com.crushdroid.state.AppMode
 import com.crushdroid.state.AppScreen
+import com.crushdroid.state.BotTab
 import com.crushdroid.state.CrushStore
 import com.crushdroid.state.CrushUiState
 import com.crushdroid.state.WorkspaceTab
+import com.crushdroid.ui.components.BotAskUserDialog
 import com.crushdroid.ui.components.PermissionRequestDialog
 import com.crushdroid.ui.components.PinentryPromptDialog
 import com.crushdroid.ui.components.QuestionBatchDialog
@@ -110,6 +114,7 @@ fun CrushApp(
                 val questionReq = state.pendingQuestions.firstOrNull()
                 val pinentryReq = state.pendingPinentries.firstOrNull()
                 val sshReq = state.pendingSshPrompts.firstOrNull()
+                val botQuestionReq = state.botPendingQuestions.firstOrNull()
 
                 when {
                     permReq != null -> {
@@ -142,24 +147,32 @@ fun CrushApp(
                             onCancel = { store.cancelSsh(sshReq.id) },
                         )
                     }
+                    botQuestionReq != null -> {
+                        BotAskUserDialog(
+                            question = botQuestionReq,
+                            queueCount = state.botPendingQuestions.size,
+                            onAnswer = { ans -> store.answerBotQuestion(botQuestionReq.id, ans) },
+                            onDismiss = { store.dismissLocalBotQuestion(botQuestionReq.id) },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-private data class TabSpec(
-    val tab: WorkspaceTab,
+private data class TabSpec<T>(
+    val tab: T,
     val label: String,
     val icon: ImageVector,
 )
 
 /**
  * Responsive shell supporting:
- * - Portrait Phones (< 600dp): shows unified Workspace-Session collapsible tree first;
- *   clicking a session transitions into the Session pane with a compact 44dp tab strip.
+ * - Portrait Phones (< 600dp): shows unified Workspace-Session collapsible tree (with pinned Bot Coordinator when available) first;
+ *   clicking a session or Bot Coordinator transitions into the detail pane with a compact 44dp tab strip.
  * - Wide Foldables / Tablets / Desktop (>= 600dp): permanently docks the collapsible
- *   Workspace-Session tree on the left (250-296dp) alongside the active Session pane!
+ *   tree on the left (236-296dp) alongside the active Workspace or Bot pane!
  */
 @Composable
 private fun MainResponsiveShell(
@@ -169,12 +182,22 @@ private fun MainResponsiveShell(
     val palette = LocalCrushPalette.current
     val s = LocalStrings.current
 
-    val tabs = listOf(
+    val workspaceTabs = listOf(
         TabSpec(WorkspaceTab.CHAT, s.tabChat, Icons.AutoMirrored.Outlined.Chat),
         TabSpec(WorkspaceTab.FILES, s.tabFiles, Icons.Outlined.Difference),
         TabSpec(WorkspaceTab.EXTENSIONS, s.tabTools, Icons.Outlined.Extension),
         TabSpec(WorkspaceTab.SETTINGS, s.tabConfig, Icons.Outlined.Tune),
     )
+
+    val botTabs = listOf(
+        TabSpec(BotTab.CHAT, s.botTabChat, Icons.Outlined.SmartToy),
+        TabSpec(BotTab.SPACES_TASKS, s.botTabSpaces, Icons.Outlined.AccountTree),
+        TabSpec(BotTab.LEDGER_MEMORY, s.botTabLedger, Icons.AutoMirrored.Outlined.Rule),
+        TabSpec(BotTab.STATUS, s.botTabStatus, Icons.Outlined.Analytics),
+    )
+
+    val isBotActive = state.appMode == AppMode.BOT && state.botAvailable
+    val hasActiveDetail = isBotActive || state.activeWorkspace != null
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // 600dp captures unfolded wide foldables (e.g. Pura X / Z Fold inner display) as well as tablets & desktop!
@@ -203,7 +226,26 @@ private fun MainResponsiveShell(
                     }
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight().statusBarsPadding()) {
-                    if (state.activeWorkspace == null) {
+                    val sidebarToggleSlot: (@Composable RowScope.() -> Unit)? = if (state.sidebarCollapsed) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clickable { store.toggleSidebarCollapsed() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardDoubleArrowRight,
+                                    contentDescription = s.expandSidebar,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            VerticalDivider(color = palette.separator, thickness = 1.dp)
+                        }
+                    } else null
+
+                    if (!hasActiveDetail) {
                         if (state.sidebarCollapsed) {
                             Row(
                                 modifier = Modifier
@@ -220,30 +262,24 @@ private fun MainResponsiveShell(
                             HorizontalDivider(color = palette.separator, thickness = 1.dp)
                         }
                         EmptySessionPlaceholder()
+                    } else if (isBotActive) {
+                        CompactTabBar(
+                            tabs = botTabs,
+                            selected = state.botTab,
+                            onSelect = { store.selectBotTab(it) },
+                            sidebarToggle = sidebarToggleSlot,
+                        )
+                        HorizontalDivider(color = palette.separator, thickness = 1.dp)
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            BotTabContent(state = state, store = store, showBackToTree = false)
+                        }
                     } else {
                         // Ultra-compact top tab strip (expand button only shown when sidebar is collapsed)
-                        CompactWorkspaceTabBar(
-                            tabs = tabs,
+                        CompactTabBar(
+                            tabs = workspaceTabs,
                             selected = state.workspaceTab,
                             onSelect = { store.selectTab(it) },
-                            sidebarToggle = if (state.sidebarCollapsed) {
-                                {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clickable { store.toggleSidebarCollapsed() },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.KeyboardDoubleArrowRight,
-                                            contentDescription = s.expandSidebar,
-                                            tint = palette.accent,
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                    }
-                                    VerticalDivider(color = palette.separator, thickness = 1.dp)
-                                }
-                            } else null,
+                            sidebarToggle = sidebarToggleSlot,
                         )
                         HorizontalDivider(color = palette.separator, thickness = 1.dp)
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -254,7 +290,7 @@ private fun MainResponsiveShell(
             }
         } else {
             // Compact Portrait Phone Layout
-            if (!state.mobileShowingDetail || state.activeWorkspace == null) {
+            if (!state.mobileShowingDetail || !hasActiveDetail) {
                 WorkspaceSessionTree(
                     state = state,
                     store = store,
@@ -270,14 +306,26 @@ private fun MainResponsiveShell(
                         .imePadding(),
                 ) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        WorkspaceTabContent(state = state, store = store, showBackToTree = true)
+                        if (isBotActive) {
+                            BotTabContent(state = state, store = store, showBackToTree = true)
+                        } else {
+                            WorkspaceTabContent(state = state, store = store, showBackToTree = true)
+                        }
                     }
                     HorizontalDivider(color = palette.separator, thickness = 1.dp)
-                    CompactWorkspaceTabBar(
-                        tabs = tabs,
-                        selected = state.workspaceTab,
-                        onSelect = { store.selectTab(it) },
-                    )
+                    if (isBotActive) {
+                        CompactTabBar(
+                            tabs = botTabs,
+                            selected = state.botTab,
+                            onSelect = { store.selectBotTab(it) },
+                        )
+                    } else {
+                        CompactTabBar(
+                            tabs = workspaceTabs,
+                            selected = state.workspaceTab,
+                            onSelect = { store.selectTab(it) },
+                        )
+                    }
                 }
             }
         }
@@ -308,10 +356,10 @@ private fun EmptySessionPlaceholder() {
 }
 
 @Composable
-private fun CompactWorkspaceTabBar(
-    tabs: List<TabSpec>,
-    selected: WorkspaceTab,
-    onSelect: (WorkspaceTab) -> Unit,
+private fun <T> CompactTabBar(
+    tabs: List<TabSpec<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
     sidebarToggle: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = LocalCrushPalette.current
@@ -353,6 +401,20 @@ private fun CompactWorkspaceTabBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BotTabContent(
+    state: CrushUiState,
+    store: CrushStore,
+    showBackToTree: Boolean,
+) {
+    when (state.botTab) {
+        BotTab.CHAT -> BotChatScreen(state, store, showBackToTree = showBackToTree)
+        BotTab.SPACES_TASKS -> BotSpacesTasksScreen(state, store, showBackToTree = showBackToTree)
+        BotTab.LEDGER_MEMORY -> BotLedgerMemoryScreen(state, store, showBackToTree = showBackToTree)
+        BotTab.STATUS -> BotStatusScreen(state, store, showBackToTree = showBackToTree)
     }
 }
 

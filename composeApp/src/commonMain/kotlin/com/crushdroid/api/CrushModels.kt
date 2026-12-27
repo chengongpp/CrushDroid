@@ -16,6 +16,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 val CrushJson: Json = Json {
     ignoreUnknownKeys = true
     isLenient = true
+    coerceInputValues = true
     encodeDefaults = false
     explicitNulls = false
 }

@@ -25,6 +25,14 @@ sealed interface SseStreamSignal {
     data object WorkspaceNotFound : SseStreamSignal
 }
 
+sealed interface BotSseSignal {
+    data object Connecting : BotSseSignal
+    data object Connected : BotSseSignal
+    data class Event(val event: BotEvent) : BotSseSignal
+    data class Disconnected(val reason: String, val retryingInMs: Long) : BotSseSignal
+    data object BotUnavailable : BotSseSignal
+}
+
 /**
  * Crash-proof, battery-friendly SSE client for `GET /v1/workspaces/{id}/events?client_id=<uuid>`.
  *
@@ -123,6 +131,97 @@ class CrushSseClient(
             } catch (t: Throwable) {
                 val reason = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Connection lost"
                 emit(SseStreamSignal.Disconnected(reason, backoffMs))
+            } finally {
+                runCatching { client.close() }
+            }
+
+            if (shouldStop || !currentCoroutineContext().isActive) break
+            delay(backoffMs)
+            backoffMs = min(backoffMs * 2, 30_000L)
+        }
+    }
+
+    /**
+     * Crash-proof, battery-friendly SSE client for `GET /v1/bot/events`.
+     * Unlike workspace events, `/v1/bot/events` sends raw [BotEvent] JSON per `data:` frame.
+     */
+    fun streamBotEvents(): Flow<BotSseSignal> = flow {
+        var backoffMs = 500L
+        while (currentCoroutineContext().isActive) {
+            emit(BotSseSignal.Connecting)
+            val client = createPlatformHttpClient(
+                trustAllCerts = config.trustAllCerts,
+                isStreaming = true,
+            )
+            var shouldStop = false
+            try {
+                val url = "${config.normalizedBaseUrl}/v1/bot/events"
+                val statement = client.prepareGet(url) {
+                    header(HttpHeaders.Accept, "text/event-stream")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                    header(HttpHeaders.Connection, "keep-alive")
+                    config.customHeaders.forEach { (k, v) ->
+                        if (k.isNotBlank() && !k.equals("Origin", ignoreCase = true) &&
+                            !k.equals("Sec-Fetch-Site", ignoreCase = true)
+                        ) {
+                            header(k.trim(), v.trim())
+                        }
+                    }
+                }
+
+                statement.execute { response ->
+                    if (response.status == HttpStatusCode.ServiceUnavailable || response.status == HttpStatusCode.NotFound) {
+                        emit(BotSseSignal.BotUnavailable)
+                        shouldStop = true
+                        return@execute
+                    }
+                    if (!response.status.isSuccess()) {
+                        throw CrushApiException(
+                            statusCode = response.status.value,
+                            message = "Bot SSE HTTP ${response.status.value}",
+                            endpoint = "GET /v1/bot/events",
+                        )
+                    }
+
+                    backoffMs = 500L
+                    emit(BotSseSignal.Connected)
+
+                    val channel = response.bodyAsChannel()
+                    val dataBuffer = StringBuilder()
+                    while (!channel.isClosedForRead && currentCoroutineContext().isActive) {
+                        val line = channel.readUTF8Line(Int.MAX_VALUE) ?: break
+                        when {
+                            line.startsWith("data:") -> {
+                                val payload = line.removePrefix("data:").trimStart()
+                                if (dataBuffer.isNotEmpty()) dataBuffer.append('\n')
+                                dataBuffer.append(payload)
+                            }
+                            line.isBlank() -> {
+                                if (dataBuffer.isNotEmpty()) {
+                                    val json = dataBuffer.toString()
+                                    dataBuffer.clear()
+                                    parseBotSseEventLine(json)?.let { evt ->
+                                        emit(BotSseSignal.Event(evt))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (dataBuffer.isNotEmpty()) {
+                        parseBotSseEventLine(dataBuffer.toString())?.let { evt ->
+                            emit(BotSseSignal.Event(evt))
+                        }
+                    }
+                }
+
+                if (shouldStop) break
+
+                emit(BotSseSignal.Disconnected("Stream closed by server", backoffMs))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val reason = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Connection lost"
+                emit(BotSseSignal.Disconnected(reason, backoffMs))
             } finally {
                 runCatching { client.close() }
             }

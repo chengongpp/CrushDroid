@@ -29,8 +29,11 @@ import com.crushdroid.api.Session
 import com.crushdroid.api.Workspace
 import com.crushdroid.i18n.LocalStrings
 import com.crushdroid.platform.openExternalUrl
+import com.crushdroid.state.AppMode
+import com.crushdroid.state.BotTab
 import com.crushdroid.state.CrushStore
 import com.crushdroid.state.CrushUiState
+import com.crushdroid.state.SseStatus
 import com.crushdroid.state.WorkspaceTab
 import com.crushdroid.ui.components.ThemePickerDialog
 import com.crushdroid.ui.theme.LocalCrushFonts
@@ -172,6 +175,79 @@ fun WorkspaceSessionTree(
 
         HorizontalDivider(color = palette.separator, thickness = 1.dp)
 
+        // Pinned Bot Coordinator Entry (shown whenever the server runs `crush bot`)
+        if (state.botAvailable) {
+            val botSelected = state.appMode == AppMode.BOT
+            val botStatus = state.botStatus
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (botSelected) palette.primary.copy(alpha = 0.16f) else palette.bgBase.copy(alpha = 0.7f))
+                    .clickable { store.enterBotMode(BotTab.CHAT) }
+                    .padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(if (botSelected) 3.dp else 0.dp)
+                        .height(42.dp)
+                        .background(palette.primary),
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (botSelected) 9.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SmartToy,
+                        contentDescription = null,
+                        tint = if (botSelected) palette.accent else palette.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = s.botCoordinatorTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (botSelected) palette.fgBase else palette.fgSubtle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (botStatus?.busy == true) {
+                                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(palette.busy))
+                            }
+                        }
+                        if (botStatus != null) {
+                            val meta = buildList {
+                                add("${botStatus.spacesCount} ${s.botTabSpaces}")
+                                add("${botStatus.openTasksCount} ${s.botTasksSubtab}")
+                                if (botStatus.activeLedgerCount > 0) add("${botStatus.activeLedgerCount} ${s.botTabLedger}")
+                            }.joinToString(" · ")
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.fgMoreSubtle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val dotColor = when (state.botSseStatus) {
+                        SseStatus.CONNECTED -> palette.success
+                        SseStatus.CONNECTING -> palette.warning
+                        SseStatus.DISCONNECTED -> palette.fgMoreSubtle
+                    }
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                }
+            }
+            HorizontalDivider(color = palette.separator, thickness = 1.dp)
+        }
+
         // Compact Search Filter Row
         Row(
             modifier = Modifier
@@ -279,7 +355,7 @@ fun WorkspaceSessionTree(
                             }
                         } else {
                             items(matchingSessions, key = { "sess-${ws.id}-${it.id}" }) { session ->
-                                val isSelected = isActiveWs && state.activeSessionId == session.id
+                                val isSelected = state.appMode == AppMode.WORKSPACE && isActiveWs && state.activeSessionId == session.id
                                 val liveClients = if (isActiveWs) state.clientSessions.values.count { it == session.id } else 0
                                 SessionTreeRow(
                                     session = session,

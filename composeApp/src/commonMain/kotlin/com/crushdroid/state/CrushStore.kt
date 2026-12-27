@@ -39,11 +39,23 @@ enum class AppScreen {
     MAIN,
 }
 
+enum class AppMode {
+    WORKSPACE,
+    BOT,
+}
+
 enum class WorkspaceTab {
     CHAT,
     FILES,
     EXTENSIONS,
     SETTINGS,
+}
+
+enum class BotTab {
+    CHAT,
+    SPACES_TASKS,
+    LEDGER_MEMORY,
+    STATUS,
 }
 
 enum class SseStatus {
@@ -83,7 +95,9 @@ data class CrushUiState(
     val mobileShowingDetail: Boolean = false,
     // Wide screens (>=600dp): allows collapsing the left Workspace-Session sidebar
     val sidebarCollapsed: Boolean = false,
+    val appMode: AppMode = AppMode.WORKSPACE,
     val workspaceTab: WorkspaceTab = WorkspaceTab.CHAT,
+    val botTab: BotTab = BotTab.CHAT,
     // Connection & Profiles
     val profiles: List<ConnectionProfile> = emptyList(),
     val activeProfile: ConnectionProfile? = null,
@@ -152,6 +166,26 @@ data class CrushUiState(
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
     val eventLog: List<EventLogEntry> = emptyList(),
+    // Bot Coordinator Mode (/v1/bot/...)
+    val botAvailable: Boolean = false,
+    val botStatus: BotStatusSnapshot? = null,
+    val botSseStatus: SseStatus = SseStatus.DISCONNECTED,
+    val botSseDetail: String = "",
+    val botActiveWakeReasons: List<String> = emptyList(),
+    val botMessages: List<BotMessage> = emptyList(),
+    val botComposerDraft: String = "",
+    val botPendingAttachments: List<PendingAttachment> = emptyList(),
+    val botPendingQuestions: List<BotPendingQuestion> = emptyList(),
+    val botSpaces: List<BotTaskSpace> = emptyList(),
+    val botTasks: List<BotAssignmentTask> = emptyList(),
+    val botLedger: List<BotWorkingStateEntry> = emptyList(),
+    val botMemory: BotMemoryResponse? = null,
+    val botSearchQuery: String = "",
+    val botSearchHits: List<BotSearchHit> = emptyList(),
+    val botIsSearching: Boolean = false,
+    val botIsWorkingAction: Boolean = false,
+    val botLastBackup: BotBackupManifest? = null,
+    val botSpaceContexts: Map<String, BotSpaceContextDocument> = emptyMap(),
 ) {
     val sessions: List<Session>
         get() = activeWorkspace?.id?.let { sessionsByWorkspace[it] }.orEmpty()
@@ -184,6 +218,8 @@ class CrushStore {
     private var api: CrushApiClient? = null
     private var sseClient: CrushSseClient? = null
     private var sseJob: Job? = null
+    private var botSseJob: Job? = null
+    private var botBusyFallbackPollJob: Job? = null
     private var bgPauseJob: Job? = null
     private var bannerAutoDismissJob: Job? = null
     private var isAppInForeground: Boolean = true
@@ -220,21 +256,31 @@ class CrushStore {
     fun onAppBackground() {
         isAppInForeground = false
         bgPauseJob?.cancel()
-        val activeWs = _state.value.activeWorkspace ?: return
+        val hasWs = _state.value.activeWorkspace != null
+        val hasBot = _state.value.botAvailable
+        if (!hasWs && !hasBot) return
         bgPauseJob = scope.launch {
             // Grace window so quick switches (file picker / 2FA / notification) keep stream alive
             delay(15_000L)
-            if (!isAppInForeground && _state.value.activeWorkspace?.id == activeWs.id) {
-                sseJob?.cancel()
-                sseJob = null
+            if (!isAppInForeground) {
+                if (sseJob != null) {
+                    sseJob?.cancel()
+                    sseJob = null
+                }
+                if (botSseJob != null) {
+                    botSseJob?.cancel()
+                    botSseJob = null
+                }
                 _state.update {
                     it.copy(
                         sseStatus = SseStatus.DISCONNECTED,
+                        botSseStatus = SseStatus.DISCONNECTED,
                         ssePausedInBackground = true,
                         sseStatusDetail = str.ssePausedBackground,
+                        botSseDetail = str.ssePausedBackground,
                     )
                 }
-                appendLog("sse", "paused", "Paused SSE in background to save battery")
+                appendLog("sse", "paused", "Paused SSE streams in background to save battery")
             }
         }
     }
@@ -243,14 +289,27 @@ class CrushStore {
         isAppInForeground = true
         bgPauseJob?.cancel()
         bgPauseJob = null
-        val ws = _state.value.activeWorkspace ?: return
-        val needsResume = _state.value.ssePausedInBackground ||
-            sseJob == null ||
-            sseJob?.isActive != true ||
-            _state.value.sseStatus == SseStatus.DISCONNECTED
-        if (needsResume) {
-            _state.update { it.copy(ssePausedInBackground = false) }
-            startSseLoop(ws.id, ws.path)
+        val ws = _state.value.activeWorkspace
+        if (ws != null) {
+            val needsResume = _state.value.ssePausedInBackground ||
+                sseJob == null ||
+                sseJob?.isActive != true ||
+                _state.value.sseStatus == SseStatus.DISCONNECTED
+            if (needsResume) {
+                _state.update { it.copy(ssePausedInBackground = false) }
+                startSseLoop(ws.id, ws.path)
+            }
+        }
+        if (_state.value.botAvailable) {
+            val botNeedsResume = _state.value.ssePausedInBackground ||
+                botSseJob == null ||
+                botSseJob?.isActive != true ||
+                _state.value.botSseStatus == SseStatus.DISCONNECTED
+            if (botNeedsResume) {
+                _state.update { it.copy(ssePausedInBackground = false) }
+                startBotSseLoop()
+                refreshBotOverview()
+            }
         }
     }
 
@@ -258,6 +317,13 @@ class CrushStore {
         val ws = _state.value.activeWorkspace ?: return
         _state.update { it.copy(ssePausedInBackground = false) }
         startSseLoop(ws.id, ws.path)
+    }
+
+    fun reconnectBotSseNow() {
+        if (!_state.value.botAvailable) return
+        _state.update { it.copy(ssePausedInBackground = false) }
+        startBotSseLoop()
+        refreshBotOverview()
     }
 
     // =========================================================================
@@ -448,16 +514,19 @@ class CrushStore {
                 val workspaces = newApi.listWorkspaces()
                 val srvCfg = runCatching { newApi.serverConfig() }.getOrNull()
                 val srvCfgRaw = runCatching { newApi.serverConfigRaw() }.getOrNull()
+                val botStatus = runCatching { newApi.getBotStatus() }.getOrNull()
                 val sessionsMap = fetchAllWorkspaceSessions(newApi, workspaces)
 
                 api = newApi
                 sseClient = CrushSseClient(cfg, newApi.clientId)
                 profileRepo.setLastProfileId(profile.id)
 
+                val botEnabled = botStatus != null
                 _state.update {
                     it.copy(
                         isConnecting = false,
                         screen = AppScreen.MAIN,
+                        appMode = if (botEnabled && workspaces.isEmpty()) AppMode.BOT else AppMode.WORKSPACE,
                         mobileShowingDetail = false,
                         activeProfile = profile,
                         clientId = newApi.clientId,
@@ -467,9 +536,15 @@ class CrushStore {
                         workspaces = workspaces,
                         sessionsByWorkspace = sessionsMap,
                         expandedWorkspaceIds = workspaces.map { w -> w.id }.toSet(),
+                        botAvailable = botEnabled,
+                        botStatus = botStatus,
                     )
                 }
-                appendLog("system", "connected", "${cfg.normalizedBaseUrl} (${ver.version})")
+                appendLog("system", "connected", "${cfg.normalizedBaseUrl} (${ver.version})${if (botEnabled) " [Bot]" else ""}")
+                if (botEnabled) {
+                    startBotSseLoop()
+                    refreshBotOverview()
+                }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _state.update { it.copy(isConnecting = false) }
@@ -515,6 +590,10 @@ class CrushStore {
         streamFlushJob = null
         sseJob?.cancel()
         sseJob = null
+        botSseJob?.cancel()
+        botSseJob = null
+        botBusyFallbackPollJob?.cancel()
+        botBusyFallbackPollJob = null
         synchronized(streamBufferLock) {
             pendingMsgUpdates.clear()
             pendingToolProgress.clear()
@@ -535,16 +614,25 @@ class CrushStore {
             runCatching {
                 val workspaces = client.listWorkspaces()
                 val sessionsMap = fetchAllWorkspaceSessions(client, workspaces)
-                workspaces to sessionsMap
-            }.onSuccess { (workspaces, sessionsMap) ->
+                val botStatus = runCatching { client.getBotStatus() }.getOrNull()
+                Triple(workspaces, sessionsMap, botStatus)
+            }.onSuccess { (workspaces, sessionsMap, botStatus) ->
+                val wasAvailable = _state.value.botAvailable
+                val nowAvailable = botStatus != null
                 _state.update { s ->
                     val expanded = s.expandedWorkspaceIds + workspaces.map { it.id }.filter { it !in s.sessionsByWorkspace }
                     s.copy(
                         workspaces = workspaces,
                         sessionsByWorkspace = sessionsMap,
                         expandedWorkspaceIds = expanded,
+                        botAvailable = nowAvailable,
+                        botStatus = botStatus ?: s.botStatus,
                         isLoading = false,
                     )
+                }
+                if (nowAvailable && !wasAvailable) {
+                    startBotSseLoop()
+                    refreshBotOverview()
                 }
             }.onFailure { e ->
                 _state.update { it.copy(isLoading = false) }
@@ -683,7 +771,13 @@ class CrushStore {
     fun openSessionInWorkspace(workspace: Workspace, sessionId: String) {
         scope.launch {
             if (_state.value.activeWorkspace?.id == workspace.id) {
-                _state.update { it.copy(mobileShowingDetail = true, workspaceTab = WorkspaceTab.CHAT) }
+                _state.update {
+                    it.copy(
+                        appMode = AppMode.WORKSPACE,
+                        mobileShowingDetail = true,
+                        workspaceTab = WorkspaceTab.CHAT,
+                    )
+                }
                 selectSession(sessionId)
             } else {
                 activateWorkspaceAndSession(workspace, sessionId)
@@ -697,6 +791,7 @@ class CrushStore {
                 val sid = _state.value.sessionsByWorkspace[workspace.id]?.firstOrNull()?.id
                 activateWorkspaceAndSession(workspace, sid, initialTab = tab)
             } else {
+                _state.update { it.copy(appMode = AppMode.WORKSPACE) }
                 selectTab(tab)
             }
         }
@@ -781,6 +876,7 @@ class CrushStore {
 
         _state.update { s ->
             s.copy(
+                appMode = AppMode.WORKSPACE,
                 activeWorkspace = attached,
                 workspaces = s.workspaces.map { if (it.id == attached.id) attached else it },
                 expandedWorkspaceIds = s.expandedWorkspaceIds + attached.id,
@@ -2193,5 +2289,787 @@ class CrushStore {
 
     fun closeSkillPreview() {
         _state.update { it.copy(skillPreviewTitle = null, skillPreviewContent = null) }
+    }
+
+    // =========================================================================
+    // Bot Coordinator Mode (/v1/bot/...)
+    // =========================================================================
+
+    fun enterBotMode(tab: BotTab = _state.value.botTab) {
+        if (!_state.value.botAvailable) return
+        _state.update {
+            it.copy(
+                appMode = AppMode.BOT,
+                botTab = tab,
+                mobileShowingDetail = true,
+            )
+        }
+        if (botSseJob == null || botSseJob?.isActive != true) {
+            startBotSseLoop()
+        }
+        refreshBotTabData(tab)
+    }
+
+    fun selectBotTab(tab: BotTab) {
+        _state.update { it.copy(appMode = AppMode.BOT, botTab = tab, mobileShowingDetail = true) }
+        refreshBotTabData(tab)
+    }
+
+    private fun refreshBotTabData(tab: BotTab) {
+        when (tab) {
+            BotTab.CHAT -> refreshBotOverview()
+            BotTab.SPACES_TASKS -> refreshBotSpacesAndTasks()
+            BotTab.LEDGER_MEMORY -> refreshBotLedgerAndMemory()
+            BotTab.STATUS -> refreshBotStatus()
+        }
+    }
+
+    fun updateBotComposerDraft(text: String) {
+        _state.update { it.copy(botComposerDraft = text) }
+    }
+
+    fun addBotPickedAttachments(files: List<PickedFile>) {
+        val added = files.map { f ->
+            PendingAttachment(
+                fileName = f.fileName,
+                filePath = f.filePath,
+                mimeType = f.mimeType,
+                base64Content = encodeBase64(f.bytes),
+                sizeBytes = f.bytes.size,
+            )
+        }
+        _state.update { it.copy(botPendingAttachments = it.botPendingAttachments + added) }
+    }
+
+    fun removeBotAttachment(id: String) {
+        _state.update { s -> s.copy(botPendingAttachments = s.botPendingAttachments.filterNot { it.id == id }) }
+    }
+
+    private fun startBotSseLoop() {
+        botSseJob?.cancel()
+        val sse = sseClient ?: return
+        botSseJob = scope.launch {
+            sse.streamBotEvents().collect { signal ->
+                when (signal) {
+                    BotSseSignal.Connecting -> _state.update {
+                        it.copy(botSseStatus = SseStatus.CONNECTING, botSseDetail = str.connecting)
+                    }
+                    BotSseSignal.Connected -> {
+                        botBusyFallbackPollJob?.cancel()
+                        botBusyFallbackPollJob = null
+                        _state.update { it.copy(botSseStatus = SseStatus.CONNECTED, botSseDetail = "") }
+                        appendLog("bot-sse", "connected", "Connected to /v1/bot/events")
+                    }
+                    is BotSseSignal.Disconnected -> {
+                        val sec = (signal.retryingInMs / 1000L).coerceAtLeast(1L)
+                        _state.update {
+                            it.copy(
+                                botSseStatus = SseStatus.DISCONNECTED,
+                                botSseDetail = "${signal.reason} (${sec}s)",
+                            )
+                        }
+                    }
+                    BotSseSignal.BotUnavailable -> {
+                        _state.update {
+                            it.copy(
+                                botAvailable = false,
+                                botSseStatus = SseStatus.DISCONNECTED,
+                                botSseDetail = "",
+                                appMode = AppMode.WORKSPACE,
+                            )
+                        }
+                    }
+                    is BotSseSignal.Event -> handleBotEvent(signal.event)
+                }
+            }
+        }
+    }
+
+    private fun handleBotEvent(ev: BotEvent) {
+        appendLog("bot", ev.type, ev.detail.ifBlank { ev.status.ifBlank { ev.segmentId } })
+        when (ev.type) {
+            BotEventType.TURN_START -> {
+                _state.update { s ->
+                    s.copy(
+                        botStatus = s.botStatus?.copy(busy = true),
+                        botActiveWakeReasons = ev.wakeReasons,
+                    )
+                }
+            }
+            BotEventType.USER_BUBBLE -> {
+                if (ev.bubbles.isNotEmpty()) {
+                    val msgId = ev.messageId.ifBlank { "live-${ev.timestampMs}-${generateUuidV4().take(6)}" }
+                    val joined = ev.bubbles.joinToString("\n\n")
+                    val liveMsg = BotMessage(
+                        id = msgId,
+                        sessionId = ev.sessionId,
+                        turnId = ev.turnId,
+                        role = "assistant",
+                        display = true,
+                        visibleText = joined,
+                        parts = listOf(BotMessagePart(type = "text", text = joined)),
+                        createdAtMs = ev.timestampMs.takeIf { it > 0 } ?: currentTimeMillis(),
+                        updatedAtMs = ev.timestampMs.takeIf { it > 0 } ?: currentTimeMillis(),
+                        quoteQuestion = ev.quoteQuestion,
+                    )
+                    _state.update { s ->
+                        val existing = s.botMessages.any { it.id == msgId }
+                        val next = if (existing) {
+                            s.botMessages.map { if (it.id == msgId) liveMsg else it }
+                        } else {
+                            s.botMessages + liveMsg
+                        }
+                        s.copy(botMessages = next)
+                    }
+                }
+            }
+            BotEventType.STEP_UPDATE -> {
+                if (ev.parts.isNotEmpty()) {
+                    val stepId = ev.messageId.ifBlank { "live-step-${ev.timestampMs}-${generateUuidV4().take(6)}" }
+                    val nowTs = ev.timestampMs.takeIf { it > 0 } ?: currentTimeMillis()
+                    val toolResults = ev.parts.filter { it.type == "tool_result" }
+                    val assistantParts = ev.parts.filter { it.type != "tool_result" }
+                    _state.update { s ->
+                        var next = s.botMessages
+                        if (assistantParts.isNotEmpty()) {
+                            val astMsg = BotMessage(
+                                id = stepId,
+                                sessionId = ev.sessionId,
+                                turnId = ev.turnId,
+                                role = "assistant",
+                                display = false,
+                                parts = assistantParts,
+                                createdAtMs = nowTs,
+                                updatedAtMs = nowTs,
+                            )
+                            next = next.filterNot { it.id == stepId } + astMsg
+                        }
+                        if (toolResults.isNotEmpty()) {
+                            val toolId = "$stepId-tools"
+                            val toolMsg = BotMessage(
+                                id = toolId,
+                                sessionId = ev.sessionId,
+                                turnId = ev.turnId,
+                                role = "tool",
+                                display = false,
+                                parts = toolResults,
+                                createdAtMs = nowTs + 1,
+                                updatedAtMs = nowTs + 1,
+                            )
+                            next = next.filterNot { it.id == toolId } + toolMsg
+                        }
+                        s.copy(botMessages = next)
+                    }
+                }
+            }
+            BotEventType.TURN_FINISH -> {
+                _state.update { s ->
+                    s.copy(
+                        botStatus = s.botStatus?.copy(busy = false),
+                        botActiveWakeReasons = emptyList(),
+                    )
+                }
+                if (ev.status == "error" && ev.error.isNotBlank()) {
+                    showError(ev.error)
+                }
+                refreshBotMessagesAndStatus()
+            }
+            BotEventType.TASK_UPDATE -> {
+                val task = ev.task
+                if (task != null) {
+                    _state.update { s ->
+                        val nextTasks = (listOf(task) + s.botTasks.filterNot { it.sessionId == task.sessionId })
+                            .sortedByDescending { it.updatedAtMs }
+                        s.copy(botTasks = nextTasks)
+                    }
+                }
+                refreshBotStatus()
+            }
+            BotEventType.ASK_USER -> {
+                val q = ev.question
+                if (q != null) {
+                    _state.update { s ->
+                        if (s.botPendingQuestions.any { it.id == q.id }) s
+                        else s.copy(botPendingQuestions = s.botPendingQuestions + q)
+                    }
+                }
+            }
+            BotEventType.COMPACTION -> {
+                showInfo(str.botCompactedNotice(ev.tokensBefore, ev.tokensAfter))
+                refreshBotStatus()
+            }
+            BotEventType.EMERGENCY_REBUILD -> {
+                showInfo(str.botEmergencyRebuildNotice(ev.level.ifBlank { ev.detail }))
+                refreshBotStatus()
+            }
+            BotEventType.CONTEXT_RESET -> {
+                showInfo(str.botContextResetNotice)
+                refreshBotMessagesAndStatus()
+            }
+            BotEventType.SPACE_UPDATE -> {
+                refreshBotSpacesAndTasks()
+                refreshBotStatus()
+            }
+            BotEventType.LEDGER_UPDATE -> {
+                refreshBotLedger()
+                refreshBotStatus()
+            }
+        }
+    }
+
+    fun refreshBotOverview() {
+        val client = api ?: return
+        scope.launch {
+            coroutineScope {
+                val statusDef = async { runCatching { client.getBotStatus() }.getOrNull() }
+                val msgsDef = async { runCatching { client.listBotMessages(300, includeTrace = true) }.getOrNull() }
+                val spacesDef = async { runCatching { client.listBotSpaces() }.getOrNull() }
+                val tasksDef = async { runCatching { client.listBotTasks() }.getOrNull() }
+                val ledgerDef = async { runCatching { client.listBotLedger() }.getOrNull() }
+                val memDef = async { runCatching { client.getBotMemory() }.getOrNull() }
+
+                val status = statusDef.await()
+                val msgs = msgsDef.await()
+                val spaces = spacesDef.await()
+                val tasks = tasksDef.await()
+                val ledger = ledgerDef.await()
+                val mem = memDef.await()
+
+                _state.update { s ->
+                    s.copy(
+                        botStatus = status ?: s.botStatus,
+                        botMessages = msgs ?: s.botMessages,
+                        botSpaces = spaces?.sortedByDescending { it.lastActiveAtMs } ?: s.botSpaces,
+                        botTasks = tasks?.sortedByDescending { it.updatedAtMs } ?: s.botTasks,
+                        botLedger = ledger?.sortedByDescending { it.updatedAtMs } ?: s.botLedger,
+                        botMemory = mem ?: s.botMemory,
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshBotStatus() {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.getBotStatus() }
+                .onSuccess { st -> _state.update { it.copy(botStatus = st, botAvailable = true) } }
+        }
+    }
+
+    private fun refreshBotMessagesAndStatus() {
+        val client = api ?: return
+        scope.launch {
+            coroutineScope {
+                val statusDef = async { runCatching { client.getBotStatus() }.getOrNull() }
+                val msgsDef = async { runCatching { client.listBotMessages(300, includeTrace = true) }.getOrNull() }
+                val status = statusDef.await()
+                val msgs = msgsDef.await()
+                _state.update { s ->
+                    s.copy(
+                        botStatus = status ?: s.botStatus,
+                        botMessages = msgs ?: s.botMessages,
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshBotSpacesAndTasks() {
+        val client = api ?: return
+        scope.launch {
+            coroutineScope {
+                val spacesDef = async { runCatching { client.listBotSpaces() }.getOrNull() }
+                val tasksDef = async { runCatching { client.listBotTasks() }.getOrNull() }
+                val statusDef = async { runCatching { client.getBotStatus() }.getOrNull() }
+                val spaces = spacesDef.await()
+                val tasks = tasksDef.await()
+                val status = statusDef.await()
+                _state.update { s ->
+                    s.copy(
+                        botSpaces = spaces?.sortedByDescending { it.lastActiveAtMs } ?: s.botSpaces,
+                        botTasks = tasks?.sortedByDescending { it.updatedAtMs } ?: s.botTasks,
+                        botStatus = status ?: s.botStatus,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun refreshBotLedger() {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.listBotLedger() }
+                .onSuccess { list ->
+                    _state.update { it.copy(botLedger = list.sortedByDescending { e -> e.updatedAtMs }) }
+                }
+        }
+    }
+
+    fun refreshBotLedgerAndMemory() {
+        val client = api ?: return
+        scope.launch {
+            coroutineScope {
+                val ledgerDef = async { runCatching { client.listBotLedger() }.getOrNull() }
+                val memDef = async { runCatching { client.getBotMemory() }.getOrNull() }
+                val statusDef = async { runCatching { client.getBotStatus() }.getOrNull() }
+                val ledger = ledgerDef.await()
+                val mem = memDef.await()
+                val status = statusDef.await()
+                _state.update { s ->
+                    s.copy(
+                        botLedger = ledger?.sortedByDescending { it.updatedAtMs } ?: s.botLedger,
+                        botMemory = mem ?: s.botMemory,
+                        botStatus = status ?: s.botStatus,
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendBotPrompt(overridePrompt: String? = null) {
+        val client = api ?: return
+        val prompt = (overridePrompt ?: _state.value.botComposerDraft).trim()
+        if (prompt.isEmpty()) return
+        val attachments = _state.value.botPendingAttachments
+        val apiAttachments = attachments.map { a ->
+            val kind = when {
+                a.mimeType.startsWith("image/", ignoreCase = true) -> "image"
+                a.mimeType.startsWith("video/", ignoreCase = true) -> "video"
+                a.mimeType.startsWith("text/", ignoreCase = true) -> "text"
+                else -> "file"
+            }
+            BotMessageAttachment(
+                assetId = a.id,
+                name = a.fileName,
+                kind = kind,
+                mimeType = a.mimeType,
+                path = a.filePath,
+                dataB64 = a.base64Content,
+            )
+        }
+
+        val now = currentTimeMillis()
+        val optimisticMsg = BotMessage(
+            id = "local-user-$now",
+            sessionId = _state.value.botStatus?.mainSessionId.orEmpty(),
+            role = "user",
+            userKind = "typed",
+            display = true,
+            visibleText = prompt,
+            parts = listOf(BotMessagePart(type = "text", text = prompt)),
+            attachments = apiAttachments,
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+
+        if (overridePrompt == null) {
+            _state.update {
+                it.copy(
+                    botComposerDraft = "",
+                    botPendingAttachments = emptyList(),
+                    botMessages = it.botMessages + optimisticMsg,
+                )
+            }
+        } else {
+            _state.update { it.copy(botMessages = it.botMessages + optimisticMsg) }
+        }
+
+        scope.launch {
+            runCatching { client.sendBotMessage(prompt, apiAttachments) }
+                .onSuccess { res ->
+                    if (res.steered) {
+                        showInfo(str.botSteeredNotice)
+                    }
+                    _state.update { s -> s.copy(botStatus = s.botStatus?.copy(busy = true)) }
+                    ensureBotFallbackPollingIfSseDown()
+                }
+                .onFailure { e ->
+                    _state.update { s -> s.copy(botMessages = s.botMessages.filterNot { it.id == optimisticMsg.id }) }
+                    showError("Bot send failed: ${e.message}")
+                }
+        }
+    }
+
+    fun cancelBotTurn() {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.cancelBotTurn() }
+                .onSuccess { res ->
+                    if (res.cancelled) {
+                        showInfo(str.botTurnCancelled)
+                        _state.update { s ->
+                            s.copy(
+                                botStatus = s.botStatus?.copy(busy = false),
+                                botActiveWakeReasons = emptyList(),
+                            )
+                        }
+                    }
+                }
+                .onFailure { e -> showError("Cancel failed: ${e.message}") }
+        }
+    }
+
+    fun answerBotQuestion(questionId: String, answer: String) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.answerBotQuestion(questionId, answer) }
+                .onSuccess {
+                    _state.update { s ->
+                        s.copy(botPendingQuestions = s.botPendingQuestions.filterNot { it.id == questionId })
+                    }
+                }
+                .onFailure { e -> showError("Answer question failed: ${e.message}") }
+        }
+    }
+
+    fun dismissLocalBotQuestion(questionId: String) {
+        _state.update { s ->
+            s.copy(botPendingQuestions = s.botPendingQuestions.filterNot { it.id == questionId })
+        }
+    }
+
+    fun compactBotNow() {
+        val client = api ?: return
+        scope.launch {
+            _state.update { it.copy(botIsWorkingAction = true) }
+            runCatching { client.compactBotNow() }
+                .onSuccess { st ->
+                    _state.update { it.copy(botStatus = st, botIsWorkingAction = false) }
+                    showInfo(str.botCompactDone)
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(botIsWorkingAction = false) }
+                    showError("Bot compact failed: ${e.message}")
+                }
+        }
+    }
+
+    fun resetBotContext() {
+        val client = api ?: return
+        scope.launch {
+            _state.update { it.copy(botIsWorkingAction = true) }
+            runCatching { client.resetBotContext() }
+                .onSuccess {
+                    _state.update { it.copy(botIsWorkingAction = false) }
+                    showInfo(str.botContextResetNotice)
+                    refreshBotMessagesAndStatus()
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(botIsWorkingAction = false) }
+                    showError("Bot reset failed: ${e.message}")
+                }
+        }
+    }
+
+    fun createBotBackup() {
+        val client = api ?: return
+        scope.launch {
+            _state.update { it.copy(botIsWorkingAction = true) }
+            runCatching { client.createBotBackup() }
+                .onSuccess { manifest ->
+                    _state.update { it.copy(botLastBackup = manifest, botIsWorkingAction = false) }
+                    showInfo(str.botBackupCreated)
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(botIsWorkingAction = false) }
+                    showError("Bot backup failed: ${e.message}")
+                }
+        }
+    }
+
+    fun initializeBot() {
+        val client = api ?: return
+        scope.launch {
+            _state.update { it.copy(botIsWorkingAction = true) }
+            runCatching { client.initializeBot() }
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            botLastBackup = res.backup ?: it.botLastBackup,
+                            botMessages = emptyList(),
+                            botLedger = emptyList(),
+                            botIsWorkingAction = false,
+                        )
+                    }
+                    showInfo(str.botInitializedNotice)
+                    refreshBotOverview()
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(botIsWorkingAction = false) }
+                    showError("Bot initialize failed: ${e.message}")
+                }
+        }
+    }
+
+    // --- Bot Spaces & context.md ---
+
+    fun createBotSpace(name: String, goal: String, color: String = "", projects: List<String> = emptyList()) {
+        val client = api ?: return
+        if (name.isBlank()) return
+        scope.launch {
+            runCatching {
+                client.createBotSpace(
+                    BotCreateSpaceRequest(
+                        name = name.trim(),
+                        goal = goal.trim(),
+                        color = color.trim().takeIf { it.isNotEmpty() },
+                        projects = projects.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() },
+                    ),
+                )
+            }.onSuccess { created ->
+                _state.update { s ->
+                    s.copy(botSpaces = (listOf(created) + s.botSpaces.filterNot { it.id == created.id }))
+                }
+                refreshBotStatus()
+                showInfo(str.botSpaceCreated)
+            }.onFailure { e -> showError("Create space failed: ${e.message}") }
+        }
+    }
+
+    fun updateBotSpace(spaceId: String, name: String?, goal: String?, color: String?, projects: List<String>?) {
+        val client = api ?: return
+        scope.launch {
+            runCatching {
+                client.updateBotSpace(
+                    spaceId,
+                    BotUpdateSpaceRequest(
+                        name = name?.trim(),
+                        goal = goal?.trim(),
+                        color = color?.trim(),
+                        projects = projects?.map { it.trim() }?.filter { it.isNotEmpty() },
+                    ),
+                )
+            }.onSuccess { updated ->
+                _state.update { s ->
+                    s.copy(botSpaces = s.botSpaces.map { if (it.id == updated.id) updated else it })
+                }
+                showInfo(str.botSpaceUpdated)
+            }.onFailure { e -> showError("Update space failed: ${e.message}") }
+        }
+    }
+
+    fun loadBotSpaceContext(spaceId: String, onLoaded: ((BotSpaceContextDocument) -> Unit)? = null) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.getBotSpaceContext(spaceId) }
+                .onSuccess { doc ->
+                    _state.update { s -> s.copy(botSpaceContexts = s.botSpaceContexts + (spaceId to doc)) }
+                    onLoaded?.invoke(doc)
+                }
+                .onFailure { e -> showError("Read context.md failed: ${e.message}") }
+        }
+    }
+
+    fun saveBotSpaceContext(
+        spaceId: String,
+        revision: String,
+        summary: String,
+        onResult: (Result<BotSpaceContextDocument>) -> Unit = {},
+    ) {
+        val client = api ?: return
+        scope.launch {
+            val res = runCatching {
+                client.putBotSpaceContext(
+                    spaceId,
+                    BotWriteSpaceContextRequest(
+                        revision = revision.takeIf { it.isNotBlank() },
+                        summary = summary,
+                    ),
+                )
+            }
+            res.onSuccess { doc ->
+                _state.update { s ->
+                    s.copy(
+                        botSpaceContexts = s.botSpaceContexts + (spaceId to doc),
+                        botSpaces = s.botSpaces.map {
+                            if (it.id == spaceId) it.copy(contextRevision = doc.revision) else it
+                        },
+                    )
+                }
+                showInfo(str.botContextSaved)
+            }.onFailure { e ->
+                if (e is CrushApiException && e.statusCode == 409) {
+                    showError(str.botContextConflict)
+                } else {
+                    showError("Save context.md failed: ${e.message}")
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    // --- Bot Delegated Tasks ---
+
+    fun markBotTaskComplete(taskSessionId: String) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.markBotTaskComplete(taskSessionId) }
+                .onSuccess { updated ->
+                    _state.update { s ->
+                        s.copy(botTasks = s.botTasks.map { if (it.sessionId == updated.sessionId) updated else it })
+                    }
+                    refreshBotStatus()
+                    showInfo(str.botTaskCompleted)
+                }
+                .onFailure { e -> showError("Complete task failed: ${e.message}") }
+        }
+    }
+
+    /**
+     * Jumps directly from a Bot delegated assignment task into its live underlying Crush Workspace & Session!
+     */
+    fun openDelegatedTaskSession(task: BotAssignmentTask) {
+        val client = api ?: return
+        scope.launch {
+            val targetDir = task.worktreeDir.ifBlank { task.workspaceDir }
+            val existingWs = _state.value.workspaces.firstOrNull {
+                (task.workspaceId.isNotBlank() && it.id == task.workspaceId) ||
+                    (targetDir.isNotBlank() && it.path == targetDir)
+            }
+            val ws = existingWs ?: runCatching {
+                if (task.workspaceId.isNotBlank()) {
+                    client.getWorkspace(task.workspaceId)
+                } else if (targetDir.isNotBlank()) {
+                    client.createWorkspace(CreateWorkspaceRequest(path = targetDir, clientId = client.clientId))
+                } else {
+                    error("Task has no workspace path")
+                }
+            }.onFailure { e ->
+                showError("Open task session failed: ${e.message}")
+            }.getOrNull() ?: return@launch
+
+            activateWorkspaceAndSession(ws, task.sessionId.takeIf { it.isNotBlank() })
+        }
+    }
+
+    // --- Bot Working-State Ledger & Memory ---
+
+    fun addBotLedgerEntry(kind: String, scopeStr: String, text: String, replaces: String = "") {
+        val client = api ?: return
+        if (text.isBlank()) return
+        scope.launch {
+            runCatching {
+                client.addBotLedgerEntry(
+                    BotCreateLedgerRequest(
+                        kind = kind,
+                        scope = scopeStr.ifBlank { "global" },
+                        text = text.trim(),
+                        replaces = replaces.trim().takeIf { it.isNotEmpty() },
+                    ),
+                )
+            }.onSuccess { entry ->
+                _state.update { s ->
+                    s.copy(botLedger = listOf(entry) + s.botLedger.filterNot { it.id == entry.id })
+                }
+                refreshBotStatus()
+                showInfo(str.botLedgerAdded)
+            }.onFailure { e -> showError("Add ledger entry failed: ${e.message}") }
+        }
+    }
+
+    fun updateBotLedgerEntry(entryId: String, text: String) {
+        val client = api ?: return
+        if (text.isBlank()) return
+        scope.launch {
+            runCatching { client.updateBotLedgerEntry(entryId, text.trim()) }
+                .onSuccess { updated ->
+                    _state.update { s ->
+                        val next = if (updated.id == entryId) {
+                            s.botLedger.map { if (it.id == updated.id) updated else it }
+                        } else {
+                            listOf(updated) + s.botLedger.map {
+                                if (it.id == entryId) it.copy(status = BotLedgerStatus.SUPERSEDED) else it
+                            }
+                        }
+                        s.copy(botLedger = next)
+                    }
+                    refreshBotLedger()
+                    showInfo(str.botLedgerUpdated)
+                }
+                .onFailure { e -> showError("Update ledger entry failed: ${e.message}") }
+        }
+    }
+
+    fun closeBotLedgerEntry(entryId: String, note: String = "") {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.closeBotLedgerEntry(entryId, note.trim().takeIf { it.isNotEmpty() }) }
+                .onSuccess { closed ->
+                    _state.update { s ->
+                        s.copy(botLedger = s.botLedger.map { if (it.id == closed.id) closed else it })
+                    }
+                    refreshBotStatus()
+                    showInfo(str.botLedgerClosed)
+                }
+                .onFailure { e -> showError("Close ledger entry failed: ${e.message}") }
+        }
+    }
+
+    fun saveBotMemory(content: String) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.updateBotMemory(content) }
+                .onSuccess {
+                    _state.update { s ->
+                        val prev = s.botMemory ?: BotMemoryResponse(enabled = s.botStatus?.memoryEnabled == true)
+                        s.copy(botMemory = prev.copy(content = content))
+                    }
+                    showInfo(str.botMemorySaved)
+                }
+                .onFailure { e -> showError("Save memory failed: ${e.message}") }
+        }
+    }
+
+    // --- Bot Full-History Recall Search ---
+
+    fun searchBotHistory(query: String, limit: Int = 30) {
+        val client = api ?: return
+        val q = query.trim()
+        _state.update { it.copy(botSearchQuery = query) }
+        if (q.isEmpty()) {
+            _state.update { it.copy(botSearchHits = emptyList(), botIsSearching = false) }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(botIsSearching = true) }
+            runCatching { client.searchBotMessages(q, limit) }
+                .onSuccess { hits ->
+                    _state.update { it.copy(botSearchHits = hits, botIsSearching = false) }
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(botIsSearching = false) }
+                    showError("Search failed: ${e.message}")
+                }
+        }
+    }
+
+    fun clearBotSearch() {
+        _state.update { it.copy(botSearchQuery = "", botSearchHits = emptyList(), botIsSearching = false) }
+    }
+
+    /**
+     * Battery-friendly fallback: if `/v1/bot/events` SSE is currently unavailable
+     * (e.g. server streaming error or network flap), poll status & messages every 2s
+     * ONLY while the coordinator is busy, and stop automatically once idle.
+     */
+    private fun ensureBotFallbackPollingIfSseDown() {
+        if (_state.value.botSseStatus == SseStatus.CONNECTED) return
+        if (botBusyFallbackPollJob?.isActive == true) return
+        val client = api ?: return
+        botBusyFallbackPollJob = scope.launch {
+            while (_state.value.botSseStatus != SseStatus.CONNECTED && isAppInForeground) {
+                delay(2_000L)
+                val status = runCatching { client.getBotStatus() }.getOrNull() ?: break
+                val msgs = runCatching { client.listBotMessages(300, includeTrace = true) }.getOrNull()
+                _state.update { s ->
+                    s.copy(
+                        botStatus = status,
+                        botMessages = msgs ?: s.botMessages,
+                    )
+                }
+                if (!status.busy) break
+            }
+        }
     }
 }

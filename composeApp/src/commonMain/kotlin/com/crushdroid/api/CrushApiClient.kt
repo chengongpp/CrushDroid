@@ -179,6 +179,34 @@ class CrushApiClient(
         return decodeOrThrow(res, "PUT $path")
     }
 
+    private suspend inline fun <reified R> getJsonOrNullList(
+        path: String,
+        crossinline block: HttpRequestBuilder.() -> Unit = {},
+    ): List<R> {
+        val res = http.get("$baseUrl$path") {
+            applyCommonHeaders(hasJsonBody = false)
+            block()
+        }
+        val text = res.bodyAsText()
+        if (!res.status.isSuccess()) {
+            throw buildApiException(res.status.value, text, "GET $path")
+        }
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed == "null") return emptyList()
+        return CrushJson.decodeFromString<List<R>>(trimmed)
+    }
+
+    private suspend inline fun <reified R> deleteForJson(
+        path: String,
+        crossinline block: HttpRequestBuilder.() -> Unit = {},
+    ): R {
+        val res = http.delete("$baseUrl$path") {
+            applyCommonHeaders(hasJsonBody = false)
+            block()
+        }
+        return decodeOrThrow(res, "DELETE $path")
+    }
+
     private suspend fun deleteNoBody(
         path: String,
         block: HttpRequestBuilder.() -> Unit = {},
@@ -593,4 +621,104 @@ class CrushApiClient(
             "/v1/workspaces/$workspaceId/skills/config-disabled",
             SkillSetDisabledRequest(name, disabled),
         )
+
+    // =========================================================================
+    // 10. Bot Coordinator (/v1/bot/...)
+    // =========================================================================
+
+    suspend fun getBotStatus(): BotStatusSnapshot =
+        getJson("/v1/bot/status")
+
+    suspend fun listBotMessages(limit: Int = 300, includeTrace: Boolean = true): List<BotMessage> =
+        getJsonOrNullList("/v1/bot/messages") {
+            parameter("limit", limit)
+            if (includeTrace) parameter("include_trace", "1")
+        }
+
+    suspend fun sendBotMessage(
+        prompt: String,
+        attachments: List<BotMessageAttachment> = emptyList(),
+    ): BotSendMessageResponse = postJson(
+        "/v1/bot/messages",
+        BotSendMessageRequest(
+            prompt = prompt,
+            attachments = attachments.takeIf { it.isNotEmpty() },
+        ),
+    )
+
+    suspend fun cancelBotTurn(): BotCancelResponse =
+        postEmptyForJson("/v1/bot/cancel")
+
+    suspend fun compactBotNow(): BotStatusSnapshot =
+        postEmptyForJson("/v1/bot/compact")
+
+    suspend fun resetBotContext(): BotResetResponse =
+        postEmptyForJson("/v1/bot/reset")
+
+    suspend fun createBotBackup(): BotBackupManifest =
+        postEmptyForJson("/v1/bot/backup")
+
+    suspend fun initializeBot(): BotInitializeResponse =
+        postEmptyForJson("/v1/bot/initialize")
+
+    suspend fun answerBotQuestion(questionId: String, answer: String): BotAnswerQuestionResponse =
+        postJson("/v1/bot/questions/$questionId/answer", BotAnswerQuestionRequest(answer))
+
+    suspend fun listBotSpaces(): List<BotTaskSpace> =
+        getJsonOrNullList("/v1/bot/spaces")
+
+    suspend fun createBotSpace(request: BotCreateSpaceRequest): BotTaskSpace =
+        postJson("/v1/bot/spaces", request)
+
+    suspend fun getBotSpace(spaceId: String): BotSpaceDetail =
+        getJson("/v1/bot/spaces/$spaceId")
+
+    suspend fun updateBotSpace(spaceId: String, request: BotUpdateSpaceRequest): BotTaskSpace =
+        putJson("/v1/bot/spaces/$spaceId", request)
+
+    suspend fun getBotSpaceContext(spaceId: String): BotSpaceContextDocument =
+        getJson("/v1/bot/spaces/$spaceId/context")
+
+    suspend fun putBotSpaceContext(
+        spaceId: String,
+        request: BotWriteSpaceContextRequest,
+    ): BotSpaceContextDocument =
+        putJson("/v1/bot/spaces/$spaceId/context", request)
+
+    suspend fun listBotTasks(spaceId: String? = null): List<BotAssignmentTask> =
+        getJsonOrNullList("/v1/bot/tasks") {
+            if (!spaceId.isNullOrBlank()) parameter("space_id", spaceId)
+        }
+
+    suspend fun getBotTask(taskSessionId: String): BotAssignmentTask =
+        getJson("/v1/bot/tasks/$taskSessionId")
+
+    suspend fun markBotTaskComplete(taskSessionId: String): BotAssignmentTask =
+        postEmptyForJson("/v1/bot/tasks/$taskSessionId/complete")
+
+    suspend fun listBotLedger(): List<BotWorkingStateEntry> =
+        getJsonOrNullList("/v1/bot/ledger")
+
+    suspend fun addBotLedgerEntry(request: BotCreateLedgerRequest): BotWorkingStateEntry =
+        postJson("/v1/bot/ledger", request)
+
+    suspend fun updateBotLedgerEntry(entryId: String, text: String): BotWorkingStateEntry =
+        putJson("/v1/bot/ledger/$entryId", BotUpdateLedgerRequest(text))
+
+    suspend fun closeBotLedgerEntry(entryId: String, note: String? = null): BotWorkingStateEntry =
+        deleteForJson("/v1/bot/ledger/$entryId") {
+            if (!note.isNullOrBlank()) parameter("note", note)
+        }
+
+    suspend fun getBotMemory(): BotMemoryResponse =
+        getJson("/v1/bot/memory")
+
+    suspend fun updateBotMemory(content: String): BotUpdateMemoryResponse =
+        putJson("/v1/bot/memory", BotUpdateMemoryRequest(content))
+
+    suspend fun searchBotMessages(query: String, limit: Int = 20): List<BotSearchHit> =
+        getJsonOrNullList("/v1/bot/search") {
+            parameter("q", query)
+            parameter("limit", limit)
+        }
 }
