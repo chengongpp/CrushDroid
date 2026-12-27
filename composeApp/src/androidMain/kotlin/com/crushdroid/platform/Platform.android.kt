@@ -119,3 +119,10 @@ actual val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
 actual fun detectDefaultLanguageCode(): String =
     java.util.Locale.getDefault().language ?: "en"
+
+actual val isEmbeddedWebClient: Boolean = false
+
+actual fun embeddedServerBaseUrl(): String? = null
+
+actual inline fun <T> platformSynchronized(lock: Any, block: () -> T): T =
+    kotlin.synchronized(lock, block)

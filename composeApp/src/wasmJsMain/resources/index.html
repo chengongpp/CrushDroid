@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#201F26">
+    <title>Crush</title>
+    <link rel="icon" type="image/png" href="favicon.png">
+    <style>
+        html, body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #201F26;
+            color: #DFDBDD;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        #crush-boot-loader {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            background-color: #201F26;
+            z-index: 9999;
+        }
+        .crush-wordmark {
+            font-size: 18px;
+            font-weight: 600;
+            letter-spacing: 4px;
+            color: #FF60FF;
+        }
+        .crush-spinner {
+            width: 22px;
+            height: 22px;
+            border: 2px solid #3A3943;
+            border-top-color: #6B50FF;
+            border-radius: 50%;
+            animation: crush-spin 0.8s linear infinite;
+        }
+        @keyframes crush-spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+    <script type="application/javascript" src="composeApp.js"></script>
+</head>
+<body>
+    <div id="crush-boot-loader">
+        <div class="crush-wordmark">CRUSH</div>
+        <div class="crush-spinner"></div>
+    </div>
+</body>
+</html>

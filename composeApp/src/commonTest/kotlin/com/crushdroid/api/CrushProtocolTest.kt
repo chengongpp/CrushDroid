@@ -2,6 +2,7 @@ package com.crushdroid.api
 
 import com.crushdroid.i18n.AppLanguage
 import com.crushdroid.i18n.stringsFor
+import com.crushdroid.state.ConnectionProfile
 import com.crushdroid.ui.components.MdBlock
 import com.crushdroid.ui.components.TableAlign
 import com.crushdroid.ui.components.parseMarkdownBlocks
@@ -151,5 +152,28 @@ class CrushProtocolTest {
     fun cjkLatinMicroSpacingAppliesOptically() {
         assertEquals("使用\u2009Sarasa\u2009字体渲染\u2009100\u2009行代码", applyCjkLatinSpacing("使用Sarasa字体渲染100行代码"))
         assertEquals("Pure English text 123", applyCjkLatinSpacing("Pure English text 123"))
+    }
+
+    @Test
+    fun connectionProfileBuildsNativeBearerHeaderFromApiKey() {
+        val rawKey = ConnectionProfile(baseUrl = "http://127.0.0.1:8080", apiKey = "my-secret-token-123456")
+        assertEquals("Bearer my-secret-token-123456", rawKey.toConnectionConfig().customHeaders["Authorization"])
+
+        val prefixedKey = ConnectionProfile(
+            baseUrl = "http://127.0.0.1:8080",
+            apiKey = "Bearer my-secret-token-123456",
+            authHeaderName = "X-Proxy-Auth",
+            authHeaderValue = "proxy-val",
+        )
+        val cfg = prefixedKey.toConnectionConfig()
+        assertEquals("Bearer my-secret-token-123456", cfg.customHeaders["Authorization"])
+        assertEquals("proxy-val", cfg.customHeaders["X-Proxy-Auth"])
+
+        val legacy = ConnectionProfile(
+            baseUrl = "http://127.0.0.1:8080",
+            authHeaderName = "Authorization",
+            authHeaderValue = "Basic dXNlcjpwYXNz",
+        )
+        assertEquals("Basic dXNlcjpwYXNz", legacy.toConnectionConfig().customHeaders["Authorization"])
     }
 }

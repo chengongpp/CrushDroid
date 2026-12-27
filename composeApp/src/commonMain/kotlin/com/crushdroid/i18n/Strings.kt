@@ -414,6 +414,75 @@ interface AppStrings {
     val botToolCallsCount: (Int) -> String
     val botToolInputLabel: String
     val botToolOutputLabel: String
+    // Bot Inbox
+    val botTabInbox: String
+    val botCmdInboxDesc: String
+    val botInboxNewNotice: (String, String) -> String
+    val botInboxDelivered: String
+    val botInboxPeerSent: String
+    val botInboxFilterUnread: String
+    val botInboxFilterInbound: String
+    val botInboxFilterOutbound: String
+    val botInboxEmpty: String
+    val botInboxComposeTitle: String
+    val botInboxModeLocal: String
+    val botInboxModePeer: String
+    val botInboxSourceLabel: String
+    val botInboxSenderLabel: String
+    val botInboxPeerTargetLabel: String
+    val botInboxSubjectLabel: String
+    val botInboxBodyLabel: String
+    val botInboxPriorityLabel: String
+    val botInboxWakeToggle: String
+    val botInboxMarkRead: String
+    val botInboxMarkUnread: String
+    val botInboxMarkActioned: String
+    val botInboxArchive: String
+    val botInboxReplyPeer: String
+    val botInboxHandledNoteLabel: String
+    val botInboxThreadLabel: String
+    // Embedded Web Auth (Native Crush Server Token)
+    val embeddedAuthTitle: String
+    val embeddedAuthDesc: String
+    val embeddedApiKeyLabel: String
+    val embeddedApiKeyPlaceholder: String
+    val embeddedRememberKey: String
+    val embeddedUnlockAction: String
+    val embeddedAuthInvalidKey: String
+    val embeddedAuthExpired: String
+    val embeddedProbingServer: String
+    val embeddedSignOut: String
+    val embeddedCurrentHostLabel: String
+    val apiKeyOptionalLabel: String
+    val apiKeyBadge: String
+    // Bot Inbox PGP Security
+    val botPgpSettingsTitle: String
+    val botPgpOwnKeySection: String
+    val botPgpOwnKeyHint: String
+    val botPgpGenerateKey: String
+    val botPgpRotateKey: String
+    val botPgpDeleteKey: String
+    val botPgpCopyPublicKey: String
+    val botPgpPublicKeyCopied: String
+    val botPgpNoOwnKey: String
+    val botPgpKeyNameLabel: String
+    val botPgpKeyEmailLabel: String
+    val botPgpTrustedSection: String
+    val botPgpTrustedHint: String
+    val botPgpAddTrusted: String
+    val botPgpTrustedLabelInput: String
+    val botPgpTrustedArmorInput: String
+    val botPgpNoTrustedKeys: String
+    val botPgpKeyGenerated: String
+    val botPgpKeyDeleted: String
+    val botPgpTrustedAdded: String
+    val botPgpTrustedRemoved: String
+    val botPgpBadgeTrusted: String
+    val botPgpBadgeUnsigned: String
+    val botPgpBadgeUntrusted: String
+    val botPgpBadgeInvalid: String
+    val botPgpBadgeSignedOut: String
+    val botInboxFilterSuspicious: String
 }
 
 object EnStrings : AppStrings {
@@ -804,6 +873,75 @@ object EnStrings : AppStrings {
     override val botToolCallsCount: (Int) -> String = { if (it == 1) "1 tool call" else "$it tool calls" }
     override val botToolInputLabel = "Input"
     override val botToolOutputLabel = "Output"
+    // Bot Inbox
+    override val botTabInbox = "Inbox"
+    override val botCmdInboxDesc = "Open Bot inbox & peer mail"
+    override val botInboxNewNotice: (String, String) -> String = { from, title -> "New inbox from $from: $title" }
+    override val botInboxDelivered = "Delivered to Bot inbox"
+    override val botInboxPeerSent = "Sent to peer Bot"
+    override val botInboxFilterUnread = "Unread"
+    override val botInboxFilterInbound = "Received"
+    override val botInboxFilterOutbound = "Sent"
+    override val botInboxEmpty = "No inbox messages yet"
+    override val botInboxComposeTitle = "Compose Inbox Mail"
+    override val botInboxModeLocal = "Deliver Local"
+    override val botInboxModePeer = "Send to Peer Bot"
+    override val botInboxSourceLabel = "Source (e.g. inmail, webhook, human)"
+    override val botInboxSenderLabel = "Sender"
+    override val botInboxPeerTargetLabel = "Peer Bot name or URL (http://...)"
+    override val botInboxSubjectLabel = "Subject"
+    override val botInboxBodyLabel = "Message body (Markdown)"
+    override val botInboxPriorityLabel = "Priority"
+    override val botInboxWakeToggle = "Wake Bot automatically"
+    override val botInboxMarkRead = "Mark Read"
+    override val botInboxMarkUnread = "Mark Unread"
+    override val botInboxMarkActioned = "Actioned"
+    override val botInboxArchive = "Archive"
+    override val botInboxReplyPeer = "Reply Bot"
+    override val botInboxHandledNoteLabel = "Handled note"
+    override val botInboxThreadLabel = "Thread"
+    // Embedded Web Auth
+    override val embeddedAuthTitle = "Server Authentication"
+    override val embeddedAuthDesc = "This Crush server requires the API key configured via CRUSH_SERVER_AUTH_TOKEN."
+    override val embeddedApiKeyLabel = "API Key (CRUSH_SERVER_AUTH_TOKEN)"
+    override val embeddedApiKeyPlaceholder = "Enter server token..."
+    override val embeddedRememberKey = "Remember API key in this browser"
+    override val embeddedUnlockAction = "Authenticate"
+    override val embeddedAuthInvalidKey = "Invalid API key. Check CRUSH_SERVER_AUTH_TOKEN on the server."
+    override val embeddedAuthExpired = "Authentication required or expired. Please enter the server API key."
+    override val embeddedProbingServer = "Connecting to Crush server..."
+    override val embeddedSignOut = "Sign Out / Switch API Key"
+    override val embeddedCurrentHostLabel = "Current Server"
+    override val apiKeyOptionalLabel = "Crush API Key (optional, CRUSH_SERVER_AUTH_TOKEN)"
+    override val apiKeyBadge = "API Key"
+    // Bot Inbox PGP Security
+    override val botPgpSettingsTitle = "Inbox PGP Security"
+    override val botPgpOwnKeySection = "Bot Own PGP Keypair"
+    override val botPgpOwnKeyHint = "Outbound Bot-to-Bot mail is signed automatically. Private keys stay on disk and never enter the agent context."
+    override val botPgpGenerateKey = "Generate PGP Key"
+    override val botPgpRotateKey = "Rotate Key"
+    override val botPgpDeleteKey = "Delete Key"
+    override val botPgpCopyPublicKey = "Copy Public Key"
+    override val botPgpPublicKeyCopied = "PGP public key copied"
+    override val botPgpNoOwnKey = "No PGP keypair generated for this Bot yet."
+    override val botPgpKeyNameLabel = "Key Name (optional)"
+    override val botPgpKeyEmailLabel = "Email (optional)"
+    override val botPgpTrustedSection = "Trusted PGP Public Keys"
+    override val botPgpTrustedHint = "Inbound mail with a valid signature from an enabled key is received normally; unsigned or untrusted mail is marked suspicious."
+    override val botPgpAddTrusted = "Add Trusted Key"
+    override val botPgpTrustedLabelInput = "Label (e.g. Peer Bot B, Ops Gateway)"
+    override val botPgpTrustedArmorInput = "ASCII-armored PGP Public Key (-----BEGIN PGP PUBLIC KEY BLOCK-----)"
+    override val botPgpNoTrustedKeys = "No trusted PGP keys configured. All unsigned inbound mail will be marked suspicious."
+    override val botPgpKeyGenerated = "Bot PGP keypair generated"
+    override val botPgpKeyDeleted = "Bot PGP keypair deleted"
+    override val botPgpTrustedAdded = "Trusted PGP key added"
+    override val botPgpTrustedRemoved = "Trusted PGP key removed"
+    override val botPgpBadgeTrusted = "Verified"
+    override val botPgpBadgeUnsigned = "Suspicious (Unsigned)"
+    override val botPgpBadgeUntrusted = "Suspicious (Untrusted)"
+    override val botPgpBadgeInvalid = "Suspicious (Invalid Sig)"
+    override val botPgpBadgeSignedOut = "Signed"
+    override val botInboxFilterSuspicious = "Suspicious"
 }
 
 object ZhCnStrings : AppStrings {
@@ -1194,6 +1332,75 @@ object ZhCnStrings : AppStrings {
     override val botToolCallsCount: (Int) -> String = { "工具调用 ($it)" }
     override val botToolInputLabel = "参数"
     override val botToolOutputLabel = "返回"
+    // Bot 信箱
+    override val botTabInbox = "信箱"
+    override val botCmdInboxDesc = "查看 Bot 信箱与跨 Bot 通信"
+    override val botInboxNewNotice: (String, String) -> String = { from, title -> "收到来自 $from 的新信件：$title" }
+    override val botInboxDelivered = "已投递至 Bot 信箱"
+    override val botInboxPeerSent = "已发送给目标 Bot"
+    override val botInboxFilterUnread = "未读"
+    override val botInboxFilterInbound = "收件"
+    override val botInboxFilterOutbound = "发件"
+    override val botInboxEmpty = "信箱暂无消息"
+    override val botInboxComposeTitle = "投递 / 发送信件"
+    override val botInboxModeLocal = "投递给本 Bot"
+    override val botInboxModePeer = "发给其他 Bot"
+    override val botInboxSourceLabel = "来源系统（如 inmail / github / human）"
+    override val botInboxSenderLabel = "发件人"
+    override val botInboxPeerTargetLabel = "目标 Bot 名称或 URL（http://...）"
+    override val botInboxSubjectLabel = "主题"
+    override val botInboxBodyLabel = "正文内容（支持 Markdown）"
+    override val botInboxPriorityLabel = "优先级"
+    override val botInboxWakeToggle = "自动唤醒 Bot 处理"
+    override val botInboxMarkRead = "标为已读"
+    override val botInboxMarkUnread = "标为未读"
+    override val botInboxMarkActioned = "已处理"
+    override val botInboxArchive = "归档"
+    override val botInboxReplyPeer = "回复该 Bot"
+    override val botInboxHandledNoteLabel = "处理备注"
+    override val botInboxThreadLabel = "会话线索"
+    // 内嵌 Web 鉴权
+    override val embeddedAuthTitle = "服务器鉴权"
+    override val embeddedAuthDesc = "当前 Crush 服务器已启用鉴权，请输入环境变量 CRUSH_SERVER_AUTH_TOKEN 对应的 API Key。"
+    override val embeddedApiKeyLabel = "API Key（CRUSH_SERVER_AUTH_TOKEN）"
+    override val embeddedApiKeyPlaceholder = "输入服务器鉴权密钥..."
+    override val embeddedRememberKey = "在此浏览器记住 API Key"
+    override val embeddedUnlockAction = "验证并进入"
+    override val embeddedAuthInvalidKey = "API Key 无效，请核对服务端设置的 CRUSH_SERVER_AUTH_TOKEN。"
+    override val embeddedAuthExpired = "鉴权已失效或未认证，请重新输入服务器 API Key。"
+    override val embeddedProbingServer = "正在连接当前 Crush 服务器..."
+    override val embeddedSignOut = "退出登录 / 更换 API Key"
+    override val embeddedCurrentHostLabel = "当前服务器"
+    override val apiKeyOptionalLabel = "Crush API Key（可选，CRUSH_SERVER_AUTH_TOKEN）"
+    override val apiKeyBadge = "API Key"
+    // Bot 信箱 PGP 安全设置
+    override val botPgpSettingsTitle = "信箱 PGP 安全设置"
+    override val botPgpOwnKeySection = "本机 Bot PGP 密钥"
+    override val botPgpOwnKeyHint = "发往其他 Bot 的信件会自动使用该密钥签名；私钥仅保存在服务端磁盘，绝不泄露给 Agent 上下文。"
+    override val botPgpGenerateKey = "生成 PGP 密钥"
+    override val botPgpRotateKey = "重新生成"
+    override val botPgpDeleteKey = "删除密钥"
+    override val botPgpCopyPublicKey = "复制公钥"
+    override val botPgpPublicKeyCopied = "已复制 PGP 公钥"
+    override val botPgpNoOwnKey = "当前 Bot 尚未生成 PGP 密钥对。"
+    override val botPgpKeyNameLabel = "密钥名称（可选）"
+    override val botPgpKeyEmailLabel = "邮箱（可选）"
+    override val botPgpTrustedSection = "信任的 PGP 公钥清单"
+    override val botPgpTrustedHint = "仅使用已启用信任公钥签名的来信会正常接收；未签名或签名未通过的来信将被系统自动标记为可疑，PGP 信息不会透出给 Agent。"
+    override val botPgpAddTrusted = "添加信任公钥"
+    override val botPgpTrustedLabelInput = "备注名称（如 运维网关 / Peer Bot B）"
+    override val botPgpTrustedArmorInput = "粘贴 PGP 公钥块（-----BEGIN PGP PUBLIC KEY BLOCK-----）"
+    override val botPgpNoTrustedKeys = "尚未配置信任公钥，所有未签名来信均会标记为可疑（未签名）。"
+    override val botPgpKeyGenerated = "已生成 Bot PGP 密钥对"
+    override val botPgpKeyDeleted = "已删除 Bot PGP 密钥对"
+    override val botPgpTrustedAdded = "已添加信任 PGP 公钥"
+    override val botPgpTrustedRemoved = "已移除信任 PGP 公钥"
+    override val botPgpBadgeTrusted = "已验签"
+    override val botPgpBadgeUnsigned = "可疑（未签名）"
+    override val botPgpBadgeUntrusted = "可疑（未信任）"
+    override val botPgpBadgeInvalid = "可疑（签名无效）"
+    override val botPgpBadgeSignedOut = "已签名"
+    override val botInboxFilterSuspicious = "可疑"
 }
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {

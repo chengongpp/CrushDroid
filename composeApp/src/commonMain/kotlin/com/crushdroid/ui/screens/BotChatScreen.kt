@@ -92,6 +92,9 @@ fun BotChatScreen(
             add(BotSlashCommand("search", listOf("recall"), s.botCmdSearchDesc, Icons.Outlined.Search) {
                 showSearchBar = true
             })
+            add(BotSlashCommand("inbox", listOf("mail"), s.botCmdInboxDesc, Icons.Outlined.Inbox) {
+                store.selectBotTab(BotTab.INBOX)
+            })
             add(BotSlashCommand("spaces", listOf("tasks"), s.botCmdSpacesDesc, Icons.Outlined.AccountTree) {
                 store.selectBotTab(BotTab.SPACES_TASKS)
             })

@@ -6,7 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -14,7 +16,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crushdroid.i18n.LocalStrings
@@ -34,9 +43,24 @@ fun ConnectScreen(
     val fonts = LocalCrushFonts.current
     val s = LocalStrings.current
     var quickUrl by remember { mutableStateOf(state.profiles.firstOrNull()?.baseUrl ?: "http://10.0.2.2:8080") }
+    var quickApiKey by remember { mutableStateOf(state.profiles.firstOrNull()?.apiKey.orEmpty()) }
+    var showQuickApiKey by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<ConnectionProfile?>(null) }
     var isNewProfile by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+
+    val quickConnectAction: () -> Unit = {
+        if (!state.isConnecting && quickUrl.isNotBlank()) {
+            store.connectToServer(
+                ConnectionProfile(
+                    id = "quick-${quickUrl.hashCode()}",
+                    name = quickUrl.removePrefix("http://").removePrefix("https://"),
+                    baseUrl = quickUrl.trim(),
+                    apiKey = quickApiKey.trim(),
+                ),
+            )
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -132,20 +156,43 @@ fun ConnectScreen(
                         shape = RoundedCornerShape(4.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = quickApiKey,
+                        onValueChange = { quickApiKey = it },
+                        label = { Text(s.apiKeyOptionalLabel) },
+                        placeholder = { Text(s.embeddedApiKeyPlaceholder) },
+                        singleLine = true,
+                        visualTransformation = if (showQuickApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showQuickApiKey = !showQuickApiKey }) {
+                                Icon(
+                                    imageVector = if (showQuickApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    tint = palette.fgSubtle,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                ) {
+                                    quickConnectAction()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
-                            onClick = {
-                                store.connectToServer(
-                                    ConnectionProfile(
-                                        id = "quick-${quickUrl.hashCode()}",
-                                        name = quickUrl.removePrefix("http://").removePrefix("https://"),
-                                        baseUrl = quickUrl.trim(),
-                                    ),
-                                )
-                            },
+                            onClick = quickConnectAction,
                             enabled = !state.isConnecting && quickUrl.isNotBlank(),
                             shape = RoundedCornerShape(4.dp),
                             modifier = Modifier.weight(1f),
@@ -167,7 +214,11 @@ fun ConnectScreen(
                         OutlinedButton(
                             onClick = {
                                 isNewProfile = true
-                                editingProfile = ConnectionProfile(name = "", baseUrl = quickUrl.trim())
+                                editingProfile = ConnectionProfile(
+                                    name = "",
+                                    baseUrl = quickUrl.trim(),
+                                    apiKey = quickApiKey.trim(),
+                                )
                             },
                             shape = RoundedCornerShape(4.dp),
                         ) {
@@ -241,6 +292,7 @@ fun ConnectScreen(
                             color = palette.fgSubtle,
                         )
                         val badges = buildList {
+                            if (profile.apiKey.isNotBlank()) add(s.apiKeyBadge)
                             if (profile.authHeaderValue.isNotBlank()) add(s.authHeaderBadge)
                             if (profile.trustAllCerts) add(s.selfSignedBadge)
                         }
@@ -304,6 +356,8 @@ private fun ProfileEditDialog(
     val s = LocalStrings.current
     var name by remember { mutableStateOf(initial.name) }
     var baseUrl by remember { mutableStateOf(initial.baseUrl) }
+    var apiKey by remember { mutableStateOf(initial.apiKey) }
+    var showApiKey by remember { mutableStateOf(false) }
     var authHeaderName by remember { mutableStateOf(initial.authHeaderName.ifBlank { "Authorization" }) }
     var authHeaderValue by remember { mutableStateOf(initial.authHeaderValue) }
     var trustAllCerts by remember { mutableStateOf(initial.trustAllCerts) }
@@ -314,7 +368,10 @@ private fun ProfileEditDialog(
         containerColor = palette.bgLeastVisible,
         title = { Text(if (isNew) s.newProfile else s.editProfile) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -329,6 +386,26 @@ private fun ProfileEditDialog(
                     label = { Text(s.baseUrlLabel) },
                     placeholder = { Text("https://crush.my-tailnet.ts.net") },
                     singleLine = true,
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text(s.apiKeyOptionalLabel) },
+                    placeholder = { Text(s.embeddedApiKeyPlaceholder) },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                tint = palette.fgSubtle,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
                     shape = RoundedCornerShape(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -369,6 +446,7 @@ private fun ProfileEditDialog(
                         initial.copy(
                             name = name.trim().ifBlank { baseUrl.trim() },
                             baseUrl = baseUrl.trim(),
+                            apiKey = apiKey.trim(),
                             authHeaderName = authHeaderName.trim(),
                             authHeaderValue = authHeaderValue.trim(),
                             trustAllCerts = trustAllCerts,

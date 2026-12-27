@@ -721,4 +721,58 @@ class CrushApiClient(
             parameter("q", query)
             parameter("limit", limit)
         }
+
+    suspend fun listBotInbox(
+        direction: String? = null,
+        source: String? = null,
+        status: String? = null,
+        threadId: String? = null,
+        limit: Int = 100,
+    ): List<BotInboxMessage> =
+        getJsonOrNullList("/v1/bot/inbox") {
+            if (!direction.isNullOrBlank()) parameter("direction", direction)
+            if (!source.isNullOrBlank()) parameter("source", source)
+            if (!status.isNullOrBlank()) parameter("status", status)
+            if (!threadId.isNullOrBlank()) parameter("thread_id", threadId)
+            parameter("limit", limit)
+        }
+
+    suspend fun deliverBotInbox(request: BotDeliverInboxRequest): BotDeliverInboxResponse =
+        postJson("/v1/bot/inbox", request)
+
+    suspend fun getBotInboxMessage(messageId: String): BotInboxMessage =
+        getJson("/v1/bot/inbox/$messageId")
+
+    suspend fun updateBotInboxMessage(
+        messageId: String,
+        request: BotUpdateInboxRequest,
+    ): BotInboxMessage =
+        putJson("/v1/bot/inbox/$messageId", request)
+
+    suspend fun deleteBotInboxMessage(messageId: String) =
+        deleteNoBody("/v1/bot/inbox/$messageId")
+
+    suspend fun sendBotPeerInbox(request: BotSendPeerInboxRequest): BotInboxMessage =
+        postJson("/v1/bot/inbox/send", request)
+
+    suspend fun listBotPeers(): List<BotPeerInfo> =
+        getJsonOrNullList("/v1/bot/inbox/peers")
+
+    suspend fun getBotInboxPgp(): BotPgpSettingsSnapshot =
+        getJson("/v1/bot/inbox/pgp")
+
+    suspend fun generateBotPgpKey(request: BotGeneratePgpRequest = BotGeneratePgpRequest()): BotOwnPgpInfo =
+        postJson("/v1/bot/inbox/pgp/generate", request)
+
+    suspend fun deleteBotPgpKey() =
+        deleteNoBody("/v1/bot/inbox/pgp/key")
+
+    suspend fun addBotTrustedPgpKey(request: BotAddTrustedPgpRequest): BotPgpTrustedKey =
+        postJson("/v1/bot/inbox/pgp/trusted", request)
+
+    suspend fun updateBotTrustedPgpKey(keyId: String, request: BotUpdateTrustedPgpRequest): BotPgpTrustedKey =
+        putJson("/v1/bot/inbox/pgp/trusted/$keyId", request)
+
+    suspend fun deleteBotTrustedPgpKey(keyId: String) =
+        deleteNoBody("/v1/bot/inbox/pgp/trusted/$keyId")
 }

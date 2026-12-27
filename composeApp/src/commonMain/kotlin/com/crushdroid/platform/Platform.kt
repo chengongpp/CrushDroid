@@ -42,3 +42,12 @@ expect val platformName: String
 expect val ioDispatcher: CoroutineDispatcher
 
 expect fun detectDefaultLanguageCode(): String
+
+/** True when compiled as the Web UI embedded directly inside `crush server` / `crush bot`. */
+expect val isEmbeddedWebClient: Boolean
+
+/** Returns the same-origin server base URL (e.g. `window.location.origin`) on embedded Web, or null elsewhere. */
+expect fun embeddedServerBaseUrl(): String?
+
+/** Cross-platform critical section helper (JVM `synchronized`, no-op on single-threaded WasmJs). */
+expect inline fun <T> platformSynchronized(lock: Any, block: () -> T): T

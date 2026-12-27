@@ -63,7 +63,13 @@ fun CrushApp(
                     .background(palette.bgBase),
             ) {
                 when (state.screen) {
-                    AppScreen.CONNECT -> ConnectScreen(state = state, store = store)
+                    AppScreen.CONNECT -> {
+                        if (state.isEmbeddedWeb) {
+                            EmbeddedAuthScreen(state = state, store = store)
+                        } else {
+                            ConnectScreen(state = state, store = store)
+                        }
+                    }
                     AppScreen.MAIN -> MainResponsiveShell(state = state, store = store)
                 }
 
@@ -189,8 +195,12 @@ private fun MainResponsiveShell(
         TabSpec(WorkspaceTab.SETTINGS, s.tabConfig, Icons.Outlined.Tune),
     )
 
+    val unreadInbox = state.botStatus?.unreadInboxCount ?: 0
+    val inboxLabel = if (unreadInbox > 0) "${s.botTabInbox}($unreadInbox)" else s.botTabInbox
+
     val botTabs = listOf(
         TabSpec(BotTab.CHAT, s.botTabChat, Icons.Outlined.SmartToy),
+        TabSpec(BotTab.INBOX, inboxLabel, Icons.Outlined.Inbox),
         TabSpec(BotTab.SPACES_TASKS, s.botTabSpaces, Icons.Outlined.AccountTree),
         TabSpec(BotTab.LEDGER_MEMORY, s.botTabLedger, Icons.AutoMirrored.Outlined.Rule),
         TabSpec(BotTab.STATUS, s.botTabStatus, Icons.Outlined.Analytics),
@@ -412,6 +422,7 @@ private fun BotTabContent(
 ) {
     when (state.botTab) {
         BotTab.CHAT -> BotChatScreen(state, store, showBackToTree = showBackToTree)
+        BotTab.INBOX -> BotInboxScreen(state, store, showBackToTree = showBackToTree)
         BotTab.SPACES_TASKS -> BotSpacesTasksScreen(state, store, showBackToTree = showBackToTree)
         BotTab.LEDGER_MEMORY -> BotLedgerMemoryScreen(state, store, showBackToTree = showBackToTree)
         BotTab.STATUS -> BotStatusScreen(state, store, showBackToTree = showBackToTree)

@@ -51,6 +51,7 @@ data class BotTurnStateLayers(
 
 @Serializable
 data class BotStatusSnapshot(
+    @SerialName("bot_name") val botName: String = "",
     @SerialName("main_session_id") val mainSessionId: String = "",
     @SerialName("segment_id") val segmentId: String = "",
     @SerialName("segment_started_at_ms") val segmentStartedAtMs: Long = 0L,
@@ -63,6 +64,7 @@ data class BotStatusSnapshot(
     @SerialName("spaces_count") val spacesCount: Int = 0,
     @SerialName("open_tasks_count") val openTasksCount: Int = 0,
     @SerialName("active_ledger_count") val activeLedgerCount: Int = 0,
+    @SerialName("unread_inbox_count") val unreadInboxCount: Int = 0,
     @SerialName("memory_enabled") val memoryEnabled: Boolean = false,
     @SerialName("helper_agents") val helperAgents: Boolean = false,
     @SerialName("verdict_gate") val verdictGate: Boolean = false,
@@ -415,6 +417,165 @@ data class BotSearchHit(
 )
 
 // ---------------------------------------------------------------------------
+// Bot Inbox & Peer-Bot Messaging (/v1/bot/inbox/...)
+// ---------------------------------------------------------------------------
+
+object BotInboxDirection {
+    const val INBOUND = "inbound"
+    const val OUTBOUND = "outbound"
+}
+
+object BotInboxStatus {
+    const val UNREAD = "unread"
+    const val READ = "read"
+    const val ACTIONED = "actioned"
+    const val ARCHIVED = "archived"
+}
+
+object BotInboxPriority {
+    const val LOW = "low"
+    const val NORMAL = "normal"
+    const val HIGH = "high"
+    const val URGENT = "urgent"
+
+    val all = listOf(LOW, NORMAL, HIGH, URGENT)
+}
+
+object BotInboxTrustStatus {
+    const val TRUSTED = "trusted"
+    const val UNSIGNED = "unsigned"
+    const val UNTRUSTED = "untrusted"
+    const val INVALID = "invalid"
+    const val SIGNED = "signed"
+}
+
+@Serializable
+data class BotInboxMessage(
+    val id: String = "",
+    @SerialName("dedup_key") val dedupKey: String = "",
+    val direction: String = BotInboxDirection.INBOUND,
+    val source: String = "",
+    val sender: String = "",
+    @SerialName("sender_kind") val senderKind: String = "system", // "system" | "bot" | "human"
+    val recipient: String = "",
+    @SerialName("reply_to_url") val replyToURL: String = "",
+    @SerialName("thread_id") val threadId: String = "",
+    val subject: String = "",
+    val body: String = "",
+    val priority: String = BotInboxPriority.NORMAL,
+    val status: String = BotInboxStatus.UNREAD,
+    @SerialName("space_id") val spaceId: String = "",
+    val metadata: Map<String, String> = emptyMap(),
+    @SerialName("wake_bot") val wakeBot: Boolean = true,
+    @SerialName("handled_note") val handledNote: String = "",
+    val suspicious: Boolean = false,
+    @SerialName("trust_status") val trustStatus: String = "",
+    @SerialName("verified_key_label") val verifiedKeyLabel: String = "",
+    @SerialName("verified_fingerprint") val verifiedFingerprint: String = "",
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("read_at_ms") val readAtMs: Long = 0L,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class BotDeliverInboxRequest(
+    @SerialName("dedup_key") val dedupKey: String? = null,
+    @EncodeDefault val source: String = "human",
+    @EncodeDefault val sender: String = "user",
+    @EncodeDefault @SerialName("sender_kind") val senderKind: String = "human",
+    @SerialName("reply_to_url") val replyToURL: String? = null,
+    @SerialName("thread_id") val threadId: String? = null,
+    @EncodeDefault val subject: String = "",
+    @EncodeDefault val body: String = "",
+    @EncodeDefault val priority: String = BotInboxPriority.NORMAL,
+    @SerialName("space_id") val spaceId: String? = null,
+    val metadata: Map<String, String>? = null,
+    @EncodeDefault @SerialName("wake_bot") val wakeBot: Boolean = true,
+)
+
+@Serializable
+data class BotDeliverInboxResponse(
+    val message: BotInboxMessage = BotInboxMessage(),
+    val created: Boolean = false,
+    val deduplicated: Boolean = false,
+)
+
+@Serializable
+data class BotUpdateInboxRequest(
+    val status: String? = null,
+    @SerialName("handled_note") val handledNote: String? = null,
+    @SerialName("space_id") val spaceId: String? = null,
+)
+
+@Serializable
+data class BotSendPeerInboxRequest(
+    @EncodeDefault val peer: String,
+    @EncodeDefault val subject: String = "",
+    @EncodeDefault val body: String = "",
+    @SerialName("thread_id") val threadId: String? = null,
+    @EncodeDefault val priority: String = BotInboxPriority.NORMAL,
+    @SerialName("space_id") val spaceId: String? = null,
+    val metadata: Map<String, String>? = null,
+    @EncodeDefault @SerialName("wake_bot") val wakeBot: Boolean = true,
+)
+
+@Serializable
+data class BotPeerInfo(
+    val name: String = "",
+    val url: String = "",
+)
+
+@Serializable
+data class BotOwnPgpInfo(
+    @SerialName("has_key") val hasKey: Boolean = false,
+    val fingerprint: String = "",
+    @SerialName("key_id") val keyId: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("public_key_armored") val publicKeyArmored: String = "",
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+)
+
+@Serializable
+data class BotPgpTrustedKey(
+    val id: String = "",
+    val label: String = "",
+    val fingerprint: String = "",
+    @SerialName("key_id") val keyId: String = "",
+    @SerialName("user_ids") val userIds: List<String> = emptyList(),
+    @SerialName("armored_public_key") val armoredPublicKey: String = "",
+    val enabled: Boolean = true,
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class BotPgpSettingsSnapshot(
+    @SerialName("own_key") val ownKey: BotOwnPgpInfo = BotOwnPgpInfo(),
+    @SerialName("trusted_keys") val trustedKeys: List<BotPgpTrustedKey> = emptyList(),
+)
+
+@Serializable
+data class BotGeneratePgpRequest(
+    val name: String? = null,
+    val email: String? = null,
+    val comment: String? = null,
+    @EncodeDefault val force: Boolean = false,
+)
+
+@Serializable
+data class BotAddTrustedPgpRequest(
+    val label: String? = null,
+    @EncodeDefault @SerialName("public_key") val publicKey: String,
+    val enabled: Boolean? = null,
+)
+
+@Serializable
+data class BotUpdateTrustedPgpRequest(
+    val label: String? = null,
+    val enabled: Boolean? = null,
+)
+
+// ---------------------------------------------------------------------------
 // Bot SSE Events (GET /v1/bot/events — raw Event JSON on `data: ...`)
 // ---------------------------------------------------------------------------
 
@@ -430,6 +591,7 @@ object BotEventType {
     const val CONTEXT_RESET = "context_reset"
     const val SPACE_UPDATE = "space_update"
     const val LEDGER_UPDATE = "ledger_update"
+    const val INBOX_UPDATE = "inbox_update"
 }
 
 @Serializable
@@ -449,6 +611,7 @@ data class BotEvent(
     val error: String = "",
     val task: BotAssignmentTask? = null,
     val question: BotPendingQuestion? = null,
+    val inbox: BotInboxMessage? = null,
     @SerialName("segment_id") val segmentId: String = "",
     @SerialName("tokens_before") val tokensBefore: Int = 0,
     @SerialName("tokens_after") val tokensAfter: Int = 0,

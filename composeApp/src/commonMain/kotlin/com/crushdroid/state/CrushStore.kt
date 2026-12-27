@@ -8,9 +8,12 @@ import com.crushdroid.platform.createSettingsStorage
 import com.crushdroid.platform.currentTimeMillis
 import com.crushdroid.platform.decodeBase64
 import com.crushdroid.platform.detectDefaultLanguageCode
+import com.crushdroid.platform.embeddedServerBaseUrl
 import com.crushdroid.platform.encodeBase64
 import com.crushdroid.platform.generateUuidV4
 import com.crushdroid.platform.ioDispatcher
+import com.crushdroid.platform.isEmbeddedWebClient
+import com.crushdroid.platform.platformSynchronized
 import com.crushdroid.ui.theme.CrushThemes
 import com.crushdroid.util.RemoteDirListing
 import com.crushdroid.util.RemoteFsHelper
@@ -53,6 +56,7 @@ enum class WorkspaceTab {
 
 enum class BotTab {
     CHAT,
+    INBOX,
     SPACES_TASKS,
     LEDGER_MEMORY,
     STATUS,
@@ -99,6 +103,10 @@ data class CrushUiState(
     val workspaceTab: WorkspaceTab = WorkspaceTab.CHAT,
     val botTab: BotTab = BotTab.CHAT,
     // Connection & Profiles
+    val isEmbeddedWeb: Boolean = isEmbeddedWebClient,
+    val embeddedAuthRequired: Boolean = false,
+    val embeddedProbing: Boolean = isEmbeddedWebClient,
+    val embeddedAuthError: String? = null,
     val profiles: List<ConnectionProfile> = emptyList(),
     val activeProfile: ConnectionProfile? = null,
     val clientId: String = "",
@@ -179,6 +187,9 @@ data class CrushUiState(
     val botSpaces: List<BotTaskSpace> = emptyList(),
     val botTasks: List<BotAssignmentTask> = emptyList(),
     val botLedger: List<BotWorkingStateEntry> = emptyList(),
+    val botInbox: List<BotInboxMessage> = emptyList(),
+    val botPeers: List<BotPeerInfo> = emptyList(),
+    val botPgpSettings: BotPgpSettingsSnapshot? = null,
     val botMemory: BotMemoryResponse? = null,
     val botSearchQuery: String = "",
     val botSearchHits: List<BotSearchHit> = emptyList(),
@@ -206,6 +217,10 @@ data class CrushUiState(
 class CrushStore {
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable !is CancellationException) {
+            if (isEmbeddedWebClient && throwable is CrushApiException && throwable.statusCode == 401) {
+                handleEmbeddedUnauthorized()
+                return@CoroutineExceptionHandler
+            }
             val detail = throwable.message?.takeIf { it.isNotBlank() } ?: throwable::class.simpleName ?: "Unknown error"
             appendLog("error", "uncaught", detail)
             showError(detail)
@@ -246,8 +261,19 @@ class CrushStore {
 
     private val str get() = stringsFor(_state.value.language)
 
-    val currentApiBaseUrl: String get() = api?.baseUrl ?: ""
-    val currentDocsUrl: String get() = api?.config?.docsUrl ?: ""
+    val currentApiBaseUrl: String get() = api?.baseUrl ?: embeddedServerBaseUrl().orEmpty()
+    val currentDocsUrl: String get() = api?.config?.docsUrl ?: "${embeddedServerBaseUrl().orEmpty().trimEnd('/')}/v1/docs/"
+
+    init {
+        if (isEmbeddedWebClient) {
+            val savedKey = profileRepo.getEmbeddedApiKey().orEmpty()
+            connectEmbeddedWeb(
+                apiKey = savedKey,
+                rememberKey = savedKey.isNotBlank(),
+                isAutoProbe = true,
+            )
+        }
+    }
 
     // =========================================================================
     // Lifecycle (Battery Optimization: pause SSE after 15s in background)
@@ -498,6 +524,162 @@ class CrushStore {
     // Server Connection & Unified Workspace-Session Tree Loading
     // =========================================================================
 
+    /**
+     * Connects the embedded Web UI directly to its same-origin Crush server using
+     * Crush's native `Authorization: Bearer <CRUSH_SERVER_AUTH_TOKEN>` auth.
+     * There is no server URL selection in embedded mode.
+     */
+    fun connectEmbeddedWeb(
+        apiKey: String = "",
+        rememberKey: Boolean = true,
+        isAutoProbe: Boolean = false,
+    ) {
+        val baseUrl = embeddedServerBaseUrl()?.takeIf { it.isNotBlank() } ?: "http://127.0.0.1:8080"
+        val normalizedKey = apiKey.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+        val hostDisplay = baseUrl.removePrefix("http://").removePrefix("https://")
+        val profile = ConnectionProfile(
+            id = "embedded-same-origin",
+            name = hostDisplay.ifBlank { "Crush" },
+            baseUrl = baseUrl,
+            authHeaderName = if (normalizedKey.isNotEmpty()) "Authorization" else "",
+            authHeaderValue = if (normalizedKey.isNotEmpty()) "Bearer $normalizedKey" else "",
+        )
+
+        scope.launch {
+            _state.update {
+                it.copy(
+                    isConnecting = true,
+                    embeddedProbing = isAutoProbe,
+                    embeddedAuthError = null,
+                    bannerMessage = null,
+                )
+            }
+            disconnectInternal(retire = false)
+            try {
+                val cfg = profile.toConnectionConfig()
+                val newApi = CrushApiClient(cfg)
+                val healthy = newApi.health()
+                if (!healthy) {
+                    newApi.close()
+                    throw IllegalStateException("Server health check returned 503")
+                }
+                val ver = newApi.version()
+                val workspaces = newApi.listWorkspaces()
+                val srvCfg = runCatching { newApi.serverConfig() }.getOrNull()
+                val srvCfgRaw = runCatching { newApi.serverConfigRaw() }.getOrNull()
+                val botStatus = runCatching { newApi.getBotStatus() }.getOrNull()
+                val sessionsMap = fetchAllWorkspaceSessions(newApi, workspaces)
+
+                api = newApi
+                sseClient = CrushSseClient(cfg, newApi.clientId)
+                if (normalizedKey.isNotEmpty()) {
+                    if (rememberKey) profileRepo.setEmbeddedApiKey(normalizedKey)
+                    else profileRepo.clearEmbeddedApiKey()
+                } else {
+                    profileRepo.clearEmbeddedApiKey()
+                }
+
+                val botEnabled = botStatus != null
+                _state.update {
+                    it.copy(
+                        isConnecting = false,
+                        embeddedProbing = false,
+                        embeddedAuthRequired = normalizedKey.isNotEmpty(),
+                        embeddedAuthError = null,
+                        screen = AppScreen.MAIN,
+                        appMode = if (botEnabled && workspaces.isEmpty()) AppMode.BOT else AppMode.WORKSPACE,
+                        mobileShowingDetail = botEnabled && workspaces.isEmpty(),
+                        activeProfile = profile,
+                        clientId = newApi.clientId,
+                        serverVersion = ver,
+                        serverConfig = srvCfg,
+                        serverConfigRaw = srvCfgRaw,
+                        workspaces = workspaces,
+                        sessionsByWorkspace = sessionsMap,
+                        expandedWorkspaceIds = workspaces.map { w -> w.id }.toSet(),
+                        botAvailable = botEnabled,
+                        botStatus = botStatus,
+                    )
+                }
+                appendLog("system", "connected", "${cfg.normalizedBaseUrl} (${ver.version})${if (botEnabled) " [Bot]" else ""}")
+                if (botEnabled) {
+                    startBotSseLoop()
+                    refreshBotOverview()
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                val isUnauthorized = (t is CrushApiException && t.statusCode == 401)
+                if (isUnauthorized) {
+                    profileRepo.clearEmbeddedApiKey()
+                    val errorMsg = when {
+                        !isAutoProbe -> str.embeddedAuthInvalidKey
+                        normalizedKey.isNotEmpty() -> str.embeddedAuthExpired
+                        else -> null
+                    }
+                    _state.update {
+                        it.copy(
+                            isConnecting = false,
+                            embeddedProbing = false,
+                            embeddedAuthRequired = true,
+                            embeddedAuthError = errorMsg,
+                            screen = AppScreen.CONNECT,
+                        )
+                    }
+                } else {
+                    val detail = t.message ?: t::class.simpleName.orEmpty()
+                    _state.update {
+                        it.copy(
+                            isConnecting = false,
+                            embeddedProbing = false,
+                            embeddedAuthError = str.msgConnectionFailed(detail),
+                            screen = AppScreen.CONNECT,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun signOutEmbeddedWeb() {
+        val currentLang = _state.value.language
+        val currentTheme = _state.value.selectedThemeId
+        profileRepo.clearEmbeddedApiKey()
+        scope.launch {
+            disconnectInternal(retire = true)
+            _state.update {
+                CrushUiState(
+                    screen = AppScreen.CONNECT,
+                    language = currentLang,
+                    selectedThemeId = currentTheme,
+                    isEmbeddedWeb = true,
+                    embeddedAuthRequired = true,
+                    embeddedProbing = false,
+                )
+            }
+        }
+    }
+
+    private fun handleEmbeddedUnauthorized() {
+        if (!isEmbeddedWebClient) return
+        val currentLang = _state.value.language
+        val currentTheme = _state.value.selectedThemeId
+        profileRepo.clearEmbeddedApiKey()
+        scope.launch {
+            disconnectInternal(retire = false)
+            _state.update {
+                CrushUiState(
+                    screen = AppScreen.CONNECT,
+                    language = currentLang,
+                    selectedThemeId = currentTheme,
+                    isEmbeddedWeb = true,
+                    embeddedAuthRequired = true,
+                    embeddedProbing = false,
+                    embeddedAuthError = str.embeddedAuthExpired,
+                )
+            }
+        }
+    }
+
     fun connectToServer(profile: ConnectionProfile) {
         scope.launch {
             _state.update { it.copy(isConnecting = true, bannerMessage = null) }
@@ -594,7 +776,7 @@ class CrushStore {
         botSseJob = null
         botBusyFallbackPollJob?.cancel()
         botBusyFallbackPollJob = null
-        synchronized(streamBufferLock) {
+        platformSynchronized(streamBufferLock) {
             pendingMsgUpdates.clear()
             pendingToolProgress.clear()
         }
@@ -962,6 +1144,14 @@ class CrushStore {
                             }
                             appendLog("sse", "disconnected", "${signal.reason} (retry ${signal.retryingInMs}ms)")
                         }
+                        SseStreamSignal.Unauthorized -> {
+                            appendLog("sse", "401", "Workspace SSE unauthorized")
+                            if (isEmbeddedWebClient) {
+                                handleEmbeddedUnauthorized()
+                            } else {
+                                showError(str.embeddedAuthExpired)
+                            }
+                        }
                         SseStreamSignal.WorkspaceNotFound -> {
                             appendLog("sse", "404", "Workspace reaped — recovering $workspacePath")
                             val prevMainAgent = _state.value.activeMainAgent
@@ -1015,14 +1205,13 @@ class CrushStore {
     }
 
     private fun flushStreamingBuffersNow() {
-        val msgSnapshot: Map<String, Message>
-        val progressSnapshot: Map<String, String>
-        synchronized(streamBufferLock) {
+        val (msgSnapshot, progressSnapshot) = platformSynchronized(streamBufferLock) {
             if (pendingMsgUpdates.isEmpty() && pendingToolProgress.isEmpty()) return
-            msgSnapshot = LinkedHashMap(pendingMsgUpdates)
-            progressSnapshot = LinkedHashMap(pendingToolProgress)
+            val msgs = LinkedHashMap(pendingMsgUpdates)
+            val prog = LinkedHashMap(pendingToolProgress)
             pendingMsgUpdates.clear()
             pendingToolProgress.clear()
+            msgs to prog
         }
 
         _state.update { s ->
@@ -1070,11 +1259,11 @@ class CrushStore {
                 val msg = event.message
                 if (msg.sessionId != _state.value.activeSessionId) return
                 if (event.eventKind == "deleted") {
-                    synchronized(streamBufferLock) { pendingMsgUpdates.remove(msg.id) }
+                    platformSynchronized(streamBufferLock) { pendingMsgUpdates.remove(msg.id) }
                     _state.update { s -> s.copy(messages = s.messages.filterNot { it.id == msg.id }) }
                 } else {
                     val isNewMessage = _state.value.messages.none { it.id == msg.id }
-                    synchronized(streamBufferLock) {
+                    platformSynchronized(streamBufferLock) {
                         pendingMsgUpdates[msg.id] = msg
                     }
                     if (isNewMessage) {
@@ -1139,7 +1328,7 @@ class CrushStore {
             is CrushEvent.ToolProgressEvt -> {
                 val tp = event.data
                 if (tp.sessionId == _state.value.activeSessionId && tp.toolCallId.isNotBlank()) {
-                    synchronized(streamBufferLock) {
+                    platformSynchronized(streamBufferLock) {
                         pendingToolProgress[tp.toolCallId] = tp.output
                     }
                     scheduleStreamBufferFlush()
@@ -1449,7 +1638,7 @@ class CrushStore {
     fun selectSession(sessionId: String) {
         val client = api ?: return
         val wsId = _state.value.activeWorkspace?.id ?: return
-        synchronized(streamBufferLock) {
+        platformSynchronized(streamBufferLock) {
             pendingMsgUpdates.clear()
             pendingToolProgress.clear()
         }
@@ -2318,6 +2507,7 @@ class CrushStore {
     private fun refreshBotTabData(tab: BotTab) {
         when (tab) {
             BotTab.CHAT -> refreshBotOverview()
+            BotTab.INBOX -> refreshBotInbox()
             BotTab.SPACES_TASKS -> refreshBotSpacesAndTasks()
             BotTab.LEDGER_MEMORY -> refreshBotLedgerAndMemory()
             BotTab.STATUS -> refreshBotStatus()
@@ -2367,6 +2557,14 @@ class CrushStore {
                                 botSseStatus = SseStatus.DISCONNECTED,
                                 botSseDetail = "${signal.reason} (${sec}s)",
                             )
+                        }
+                    }
+                    BotSseSignal.Unauthorized -> {
+                        appendLog("bot-sse", "401", "Bot SSE unauthorized")
+                        if (isEmbeddedWebClient) {
+                            handleEmbeddedUnauthorized()
+                        } else {
+                            showError(str.embeddedAuthExpired)
                         }
                     }
                     BotSseSignal.BotUnavailable -> {
@@ -2514,6 +2712,26 @@ class CrushStore {
                 refreshBotLedger()
                 refreshBotStatus()
             }
+            BotEventType.INBOX_UPDATE -> {
+                val msg = ev.inbox
+                if (msg != null) {
+                    _state.update { s ->
+                        val next = (listOf(msg) + s.botInbox.filterNot { it.id == msg.id })
+                            .sortedByDescending { it.createdAtMs }
+                        s.copy(botInbox = next)
+                    }
+                    if (msg.direction == BotInboxDirection.INBOUND &&
+                        msg.status == BotInboxStatus.UNREAD &&
+                        (msg.priority == BotInboxPriority.HIGH || msg.priority == BotInboxPriority.URGENT)
+                    ) {
+                        val title = msg.subject.ifBlank { msg.source }
+                        showInfo(str.botInboxNewNotice(msg.sender.ifBlank { msg.source }, title))
+                    }
+                } else {
+                    refreshBotInbox()
+                }
+                refreshBotStatus()
+            }
         }
     }
 
@@ -2526,6 +2744,8 @@ class CrushStore {
                 val spacesDef = async { runCatching { client.listBotSpaces() }.getOrNull() }
                 val tasksDef = async { runCatching { client.listBotTasks() }.getOrNull() }
                 val ledgerDef = async { runCatching { client.listBotLedger() }.getOrNull() }
+                val inboxDef = async { runCatching { client.listBotInbox(limit = 100) }.getOrNull() }
+                val peersDef = async { runCatching { client.listBotPeers() }.getOrNull() }
                 val memDef = async { runCatching { client.getBotMemory() }.getOrNull() }
 
                 val status = statusDef.await()
@@ -2533,6 +2753,8 @@ class CrushStore {
                 val spaces = spacesDef.await()
                 val tasks = tasksDef.await()
                 val ledger = ledgerDef.await()
+                val inbox = inboxDef.await()
+                val peers = peersDef.await()
                 val mem = memDef.await()
 
                 _state.update { s ->
@@ -2542,6 +2764,8 @@ class CrushStore {
                         botSpaces = spaces?.sortedByDescending { it.lastActiveAtMs } ?: s.botSpaces,
                         botTasks = tasks?.sortedByDescending { it.updatedAtMs } ?: s.botTasks,
                         botLedger = ledger?.sortedByDescending { it.updatedAtMs } ?: s.botLedger,
+                        botInbox = inbox?.sortedByDescending { it.createdAtMs } ?: s.botInbox,
+                        botPeers = peers ?: s.botPeers,
                         botMemory = mem ?: s.botMemory,
                     )
                 }
@@ -3046,6 +3270,245 @@ class CrushStore {
 
     fun clearBotSearch() {
         _state.update { it.copy(botSearchQuery = "", botSearchHits = emptyList(), botIsSearching = false) }
+    }
+
+    // --- Bot Inbox & Peer-Bot Messaging ---
+
+    fun refreshBotInbox() {
+        val client = api ?: return
+        scope.launch {
+            coroutineScope {
+                val inboxDef = async { runCatching { client.listBotInbox(limit = 100) }.getOrNull() }
+                val peersDef = async { runCatching { client.listBotPeers() }.getOrNull() }
+                val statusDef = async { runCatching { client.getBotStatus() }.getOrNull() }
+                val pgpDef = async { runCatching { client.getBotInboxPgp() }.getOrNull() }
+                val inbox = inboxDef.await()
+                val peers = peersDef.await()
+                val status = statusDef.await()
+                val pgp = pgpDef.await()
+                _state.update { s ->
+                    s.copy(
+                        botInbox = inbox?.sortedByDescending { it.createdAtMs } ?: s.botInbox,
+                        botPeers = peers ?: s.botPeers,
+                        botStatus = status ?: s.botStatus,
+                        botPgpSettings = pgp ?: s.botPgpSettings,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deliverBotInboxMail(
+        source: String,
+        sender: String,
+        subject: String,
+        body: String,
+        priority: String = BotInboxPriority.NORMAL,
+        wakeBot: Boolean = true,
+    ) {
+        val client = api ?: return
+        if (subject.isBlank() && body.isBlank()) return
+        scope.launch {
+            runCatching {
+                client.deliverBotInbox(
+                    BotDeliverInboxRequest(
+                        source = source.trim().ifBlank { "human" },
+                        sender = sender.trim().ifBlank { "user" },
+                        senderKind = if (source.trim().equals("human", ignoreCase = true) || source.isBlank()) "human" else "system",
+                        subject = subject.trim(),
+                        body = body.trim(),
+                        priority = priority,
+                        wakeBot = wakeBot,
+                    ),
+                )
+            }.onSuccess { res ->
+                _state.update { s ->
+                    val next = (listOf(res.message) + s.botInbox.filterNot { it.id == res.message.id })
+                        .sortedByDescending { it.createdAtMs }
+                    s.copy(botInbox = next)
+                }
+                refreshBotStatus()
+                showInfo(str.botInboxDelivered)
+            }.onFailure { e -> showError("Deliver inbox failed: ${e.message}") }
+        }
+    }
+
+    fun sendPeerBotMail(
+        peer: String,
+        subject: String,
+        body: String,
+        threadId: String? = null,
+        priority: String = BotInboxPriority.NORMAL,
+    ) {
+        val client = api ?: return
+        if (peer.isBlank() || (subject.isBlank() && body.isBlank())) return
+        scope.launch {
+            runCatching {
+                client.sendBotPeerInbox(
+                    BotSendPeerInboxRequest(
+                        peer = peer.trim(),
+                        subject = subject.trim(),
+                        body = body.trim(),
+                        threadId = threadId?.trim()?.takeIf { it.isNotEmpty() },
+                        priority = priority,
+                    ),
+                )
+            }.onSuccess { sent ->
+                _state.update { s ->
+                    val next = (listOf(sent) + s.botInbox.filterNot { it.id == sent.id })
+                        .sortedByDescending { it.createdAtMs }
+                    s.copy(botInbox = next)
+                }
+                refreshBotStatus()
+                showInfo(str.botInboxPeerSent)
+            }.onFailure { e -> showError("Send to peer Bot failed: ${e.message}") }
+        }
+    }
+
+    fun updateBotInboxItem(
+        messageId: String,
+        status: String? = null,
+        handledNote: String? = null,
+        spaceId: String? = null,
+    ) {
+        val client = api ?: return
+        scope.launch {
+            runCatching {
+                client.updateBotInboxMessage(
+                    messageId,
+                    BotUpdateInboxRequest(
+                        status = status,
+                        handledNote = handledNote,
+                        spaceId = spaceId,
+                    ),
+                )
+            }.onSuccess { updated ->
+                _state.update { s ->
+                    s.copy(botInbox = s.botInbox.map { if (it.id == updated.id) updated else it })
+                }
+                refreshBotStatus()
+            }.onFailure { e -> showError("Update inbox failed: ${e.message}") }
+        }
+    }
+
+    fun deleteBotInboxItem(messageId: String) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.deleteBotInboxMessage(messageId) }
+                .onSuccess {
+                    _state.update { s ->
+                        s.copy(botInbox = s.botInbox.filterNot { it.id == messageId })
+                    }
+                    refreshBotStatus()
+                }
+                .onFailure { e -> showError("Delete inbox failed: ${e.message}") }
+        }
+    }
+
+    // --- Bot Inbox PGP Security Settings (Human-only; never exposed to Agent context) ---
+
+    fun refreshBotPgpSettings() {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.getBotInboxPgp() }
+                .onSuccess { snap -> _state.update { it.copy(botPgpSettings = snap) } }
+                .onFailure { e -> showError("Load PGP settings failed: ${e.message}") }
+        }
+    }
+
+    fun generateBotPgpKey(name: String = "", email: String = "", force: Boolean = false) {
+        val client = api ?: return
+        scope.launch {
+            runCatching {
+                client.generateBotPgpKey(
+                    BotGeneratePgpRequest(
+                        name = name.trim().takeIf { it.isNotEmpty() },
+                        email = email.trim().takeIf { it.isNotEmpty() },
+                        force = force,
+                    ),
+                )
+            }.onSuccess { own ->
+                _state.update { s ->
+                    val current = s.botPgpSettings ?: BotPgpSettingsSnapshot()
+                    s.copy(botPgpSettings = current.copy(ownKey = own))
+                }
+                showInfo(str.botPgpKeyGenerated)
+            }.onFailure { e -> showError("Generate PGP key failed: ${e.message}") }
+        }
+    }
+
+    fun deleteBotPgpKey() {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.deleteBotPgpKey() }
+                .onSuccess {
+                    _state.update { s ->
+                        val current = s.botPgpSettings ?: BotPgpSettingsSnapshot()
+                        s.copy(botPgpSettings = current.copy(ownKey = BotOwnPgpInfo()))
+                    }
+                    showInfo(str.botPgpKeyDeleted)
+                }
+                .onFailure { e -> showError("Delete PGP key failed: ${e.message}") }
+        }
+    }
+
+    fun addBotTrustedPgpKey(label: String, publicKey: String) {
+        val client = api ?: return
+        if (publicKey.isBlank()) return
+        scope.launch {
+            runCatching {
+                client.addBotTrustedPgpKey(
+                    BotAddTrustedPgpRequest(
+                        label = label.trim().takeIf { it.isNotEmpty() },
+                        publicKey = publicKey.trim(),
+                    ),
+                )
+            }.onSuccess { added ->
+                _state.update { s ->
+                    val current = s.botPgpSettings ?: BotPgpSettingsSnapshot()
+                    val nextList = listOf(added) + current.trustedKeys.filterNot { it.id == added.id }
+                    s.copy(botPgpSettings = current.copy(trustedKeys = nextList))
+                }
+                showInfo(str.botPgpTrustedAdded)
+            }.onFailure { e -> showError("Import trusted PGP key failed: ${e.message}") }
+        }
+    }
+
+    fun toggleBotTrustedPgpKey(keyId: String, enabled: Boolean) {
+        val client = api ?: return
+        scope.launch {
+            runCatching {
+                client.updateBotTrustedPgpKey(keyId, BotUpdateTrustedPgpRequest(enabled = enabled))
+            }.onSuccess { updated ->
+                _state.update { s ->
+                    val current = s.botPgpSettings ?: BotPgpSettingsSnapshot()
+                    s.copy(
+                        botPgpSettings = current.copy(
+                            trustedKeys = current.trustedKeys.map { if (it.id == updated.id) updated else it },
+                        ),
+                    )
+                }
+            }.onFailure { e -> showError("Update trusted PGP key failed: ${e.message}") }
+        }
+    }
+
+    fun deleteBotTrustedPgpKey(keyId: String) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.deleteBotTrustedPgpKey(keyId) }
+                .onSuccess {
+                    _state.update { s ->
+                        val current = s.botPgpSettings ?: BotPgpSettingsSnapshot()
+                        s.copy(
+                            botPgpSettings = current.copy(
+                                trustedKeys = current.trustedKeys.filterNot { it.id == keyId },
+                            ),
+                        )
+                    }
+                    showInfo(str.botPgpTrustedRemoved)
+                }
+                .onFailure { e -> showError("Delete trusted PGP key failed: ${e.message}") }
+        }
     }
 
     /**

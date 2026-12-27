@@ -103,7 +103,7 @@ jobs:
             FILE_TAG="v${VER_NAME}"
           else
             SHORT_SHA="${GITHUB_SHA::7}"
-            VER_NAME="0.1.0-${SHORT_SHA}"
+            VER_NAME="0.2.0-${SHORT_SHA}"
             FILE_TAG="${SHORT_SHA}"
           fi
           echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"

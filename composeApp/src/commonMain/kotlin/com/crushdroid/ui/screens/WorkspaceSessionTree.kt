@@ -151,15 +151,27 @@ fun WorkspaceSessionTree(
                             store.shutdownServerIfIdle()
                         },
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(s.disconnect, color = palette.destructive) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = palette.destructive) },
-                        onClick = {
-                            showServerMenu = false
-                            store.disconnect()
-                        },
-                    )
+                    if (!state.isEmbeddedWeb) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(s.disconnect, color = palette.destructive) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = palette.destructive) },
+                            onClick = {
+                                showServerMenu = false
+                                store.disconnect()
+                            },
+                        )
+                    } else if (state.embeddedAuthRequired) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(s.embeddedSignOut, color = palette.destructive) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = palette.destructive) },
+                            onClick = {
+                                showServerMenu = false
+                                store.signOutEmbeddedWeb()
+                            },
+                        )
+                    }
                 }
             }
 
@@ -224,6 +236,7 @@ fun WorkspaceSessionTree(
                         }
                         if (botStatus != null) {
                             val meta = buildList {
+                                if (botStatus.unreadInboxCount > 0) add("${botStatus.unreadInboxCount} ${s.botTabInbox}")
                                 add("${botStatus.spacesCount} ${s.botTabSpaces}")
                                 add("${botStatus.openTasksCount} ${s.botTasksSubtab}")
                                 if (botStatus.activeLedgerCount > 0) add("${botStatus.activeLedgerCount} ${s.botTabLedger}")

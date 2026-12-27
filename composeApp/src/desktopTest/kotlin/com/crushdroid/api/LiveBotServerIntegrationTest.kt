@@ -9,6 +9,7 @@ import java.io.File
 import java.net.ServerSocket
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -63,9 +64,10 @@ class LiveBotServerIntegrationTest {
             assertTrue(status.budget.contextWindow > 0)
             assertTrue(status.memoryEnabled)
 
-            // 2. Connect Bot SSE stream & verify live Connected + context_reset event delivery
+            // 2. Connect Bot SSE stream & verify live Connected + context_reset + inbox_update delivery
             val sseConnected = CompletableDeferred<Boolean>()
             val resetEventReceived = CompletableDeferred<String>()
+            val inboxEventReceived = CompletableDeferred<String>()
             val sseJob = launch {
                 sse.streamBotEvents().collect { signal ->
                     when (signal) {
@@ -73,6 +75,9 @@ class LiveBotServerIntegrationTest {
                         is BotSseSignal.Event -> {
                             if (signal.event.type == BotEventType.CONTEXT_RESET && signal.event.segmentId.isNotBlank()) {
                                 resetEventReceived.complete(signal.event.segmentId)
+                            }
+                            if (signal.event.type == BotEventType.INBOX_UPDATE && signal.event.inbox != null) {
+                                inboxEventReceived.complete(signal.event.inbox.id)
                             }
                         }
                         else -> Unit
@@ -178,6 +183,78 @@ class LiveBotServerIntegrationTest {
             assertTrue(initResp.mainSessionId.startsWith("bot_main_"))
             assertNotEquals(status.mainSessionId, initResp.mainSessionId)
             assertNotNull(initResp.backup)
+
+            // 10. Bot Inbox CRUD, idempotent dedup, status unread count & live SSE EventInboxUpdate
+            val delivered = client.deliverBotInbox(
+                BotDeliverInboxRequest(
+                    dedupKey = "live-inmail-1",
+                    source = "inmail",
+                    sender = "SystemA",
+                    senderKind = "system",
+                    subject = "New ticket #101",
+                    body = "Please triage customer alert.",
+                    priority = BotInboxPriority.HIGH,
+                    wakeBot = false,
+                ),
+            )
+            assertTrue(delivered.created)
+            assertEquals(BotInboxStatus.UNREAD, delivered.message.status)
+            assertTrue(delivered.message.suspicious)
+            assertEquals(BotInboxTrustStatus.UNSIGNED, delivered.message.trustStatus)
+            assertEquals(delivered.message.id, withTimeout(5_000) { inboxEventReceived.await() })
+
+            val dedup = client.deliverBotInbox(
+                BotDeliverInboxRequest(
+                    dedupKey = "live-inmail-1",
+                    source = "inmail",
+                    sender = "SystemA",
+                    subject = "New ticket #101",
+                    body = "Duplicate delivery",
+                    wakeBot = false,
+                ),
+            )
+            assertTrue(dedup.deduplicated)
+            assertEquals(delivered.message.id, dedup.message.id)
+
+            val statusWithUnread = client.getBotStatus()
+            assertEquals(1, statusWithUnread.unreadInboxCount)
+
+            val updatedInbox = client.updateBotInboxMessage(
+                delivered.message.id,
+                BotUpdateInboxRequest(status = BotInboxStatus.ACTIONED, handledNote = "Handled in test"),
+            )
+            assertEquals(BotInboxStatus.ACTIONED, updatedInbox.status)
+            assertEquals(0, client.getBotStatus().unreadInboxCount)
+
+            assertTrue(client.listBotInbox().any { it.id == delivered.message.id })
+            assertTrue(client.listBotPeers().isEmpty())
+            client.deleteBotInboxMessage(delivered.message.id)
+            assertTrue(client.listBotInbox().none { it.id == delivered.message.id })
+
+            // 11. Bot Inbox PGP Settings (generate own keypair, import trusted public key, toggle, delete)
+            val pgpInitial = client.getBotInboxPgp()
+            assertFalse(pgpInitial.ownKey.hasKey)
+            assertTrue(pgpInitial.trustedKeys.isEmpty())
+
+            val generated = client.generateBotPgpKey(BotGeneratePgpRequest(name = "LiveBot", email = "live@crush.local"))
+            assertTrue(generated.hasKey)
+            assertTrue(generated.fingerprint.isNotBlank())
+            assertTrue(generated.publicKeyArmored.contains("BEGIN PGP PUBLIC KEY BLOCK"))
+
+            val trusted = client.addBotTrustedPgpKey(
+                BotAddTrustedPgpRequest(label = "Self Test Peer", publicKey = generated.publicKeyArmored),
+            )
+            assertEquals(generated.fingerprint, trusted.fingerprint)
+            assertTrue(trusted.enabled)
+
+            val toggled = client.updateBotTrustedPgpKey(trusted.id, BotUpdateTrustedPgpRequest(enabled = false))
+            assertFalse(toggled.enabled)
+
+            client.deleteBotTrustedPgpKey(trusted.id)
+            client.deleteBotPgpKey()
+            val pgpAfter = client.getBotInboxPgp()
+            assertFalse(pgpAfter.ownKey.hasKey)
+            assertTrue(pgpAfter.trustedKeys.isEmpty())
 
             sseJob.cancel()
         } finally {

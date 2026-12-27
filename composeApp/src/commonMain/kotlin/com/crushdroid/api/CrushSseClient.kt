@@ -23,6 +23,7 @@ sealed interface SseStreamSignal {
     data class Event(val event: CrushEvent) : SseStreamSignal
     data class Disconnected(val reason: String, val retryingInMs: Long) : SseStreamSignal
     data object WorkspaceNotFound : SseStreamSignal
+    data object Unauthorized : SseStreamSignal
 }
 
 sealed interface BotSseSignal {
@@ -31,6 +32,7 @@ sealed interface BotSseSignal {
     data class Event(val event: BotEvent) : BotSseSignal
     data class Disconnected(val reason: String, val retryingInMs: Long) : BotSseSignal
     data object BotUnavailable : BotSseSignal
+    data object Unauthorized : BotSseSignal
 }
 
 /**
@@ -66,7 +68,6 @@ class CrushSseClient(
                     }
                     header(HttpHeaders.Accept, "text/event-stream")
                     header(HttpHeaders.CacheControl, "no-cache")
-                    header(HttpHeaders.Connection, "keep-alive")
                     config.customHeaders.forEach { (k, v) ->
                         if (k.isNotBlank() && !k.equals("Origin", ignoreCase = true) &&
                             !k.equals("Sec-Fetch-Site", ignoreCase = true)
@@ -77,6 +78,11 @@ class CrushSseClient(
                 }
 
                 statement.execute { response ->
+                    if (response.status == HttpStatusCode.Unauthorized) {
+                        emit(SseStreamSignal.Unauthorized)
+                        shouldStop = true
+                        return@execute
+                    }
                     if (response.status == HttpStatusCode.NotFound) {
                         emit(SseStreamSignal.WorkspaceNotFound)
                         shouldStop = true
@@ -159,7 +165,6 @@ class CrushSseClient(
                 val statement = client.prepareGet(url) {
                     header(HttpHeaders.Accept, "text/event-stream")
                     header(HttpHeaders.CacheControl, "no-cache")
-                    header(HttpHeaders.Connection, "keep-alive")
                     config.customHeaders.forEach { (k, v) ->
                         if (k.isNotBlank() && !k.equals("Origin", ignoreCase = true) &&
                             !k.equals("Sec-Fetch-Site", ignoreCase = true)
@@ -170,6 +175,11 @@ class CrushSseClient(
                 }
 
                 statement.execute { response ->
+                    if (response.status == HttpStatusCode.Unauthorized) {
+                        emit(BotSseSignal.Unauthorized)
+                        shouldStop = true
+                        return@execute
+                    }
                     if (response.status == HttpStatusCode.ServiceUnavailable || response.status == HttpStatusCode.NotFound) {
                         emit(BotSseSignal.BotUnavailable)
                         shouldStop = true
