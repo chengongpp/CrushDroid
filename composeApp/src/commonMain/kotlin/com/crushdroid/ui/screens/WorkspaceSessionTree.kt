@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crushdroid.api.BotAssignmentTask
+import com.crushdroid.api.BotTaskStatus
 import com.crushdroid.api.PermissionMode
 import com.crushdroid.api.Session
 import com.crushdroid.api.Workspace
@@ -63,6 +65,7 @@ fun WorkspaceSessionTree(
     var renamingPair by remember { mutableStateOf<Pair<String, Session>?>(null) }
     var showServerMenu by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+    var collapsedSpaceIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     Column(
         modifier = modifier
@@ -92,20 +95,28 @@ fun WorkspaceSessionTree(
                 modifier = Modifier.weight(1f),
             )
 
-            IconButton(
-                onClick = { showOpenWorkspaceDialog = true },
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.CreateNewFolder,
-                    contentDescription = s.openWorkspace,
-                    tint = palette.accent,
-                    modifier = Modifier.size(18.dp),
-                )
+            if (!state.botAvailable) {
+                IconButton(
+                    onClick = { showOpenWorkspaceDialog = true },
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.CreateNewFolder,
+                        contentDescription = s.openWorkspace,
+                        tint = palette.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             IconButton(
-                onClick = { store.refreshWorkspaceTree() },
+                onClick = {
+                    if (state.botAvailable) {
+                        store.refreshBotOverview()
+                    } else {
+                        store.refreshWorkspaceTree()
+                    }
+                },
                 modifier = Modifier.size(30.dp),
             ) {
                 Icon(Icons.Outlined.Refresh, contentDescription = s.refresh, tint = palette.fgSubtle, modifier = Modifier.size(18.dp))
@@ -272,7 +283,12 @@ fun WorkspaceSessionTree(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text(s.filterSessionsPlaceholder, style = MaterialTheme.typography.bodySmall) },
+                placeholder = {
+                    Text(
+                        if (state.botAvailable) s.botFilterDelegatedPlaceholder else s.filterSessionsPlaceholder,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                },
                 leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(16.dp)) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
@@ -292,8 +308,147 @@ fun WorkspaceSessionTree(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = palette.primary)
         }
 
-        // Collapsible Workspace -> Sessions List
-        if (state.workspaces.isEmpty()) {
+        if (state.botAvailable) {
+            // Bot Mode: Show Bot-spawned delegated task sessions grouped by Space
+            val q = searchQuery.trim()
+            val spacesById = remember(state.botSpaces) { state.botSpaces.associateBy { it.id } }
+            val uniqueTasks = remember(state.botTasks) {
+                state.botTasks
+                    .distinctBy { it.sessionId }
+                    .sortedWith(
+                        compareByDescending<BotAssignmentTask> { BotTaskStatus.isOpen(it.status) }
+                            .thenByDescending { it.updatedAtMs },
+                    )
+            }
+            val filteredTasks = remember(uniqueTasks, spacesById, q) {
+                if (q.isEmpty()) uniqueTasks else {
+                    uniqueTasks.filter { t ->
+                        val spName = spacesById[t.spaceId]?.name.orEmpty()
+                        t.title.contains(q, ignoreCase = true) ||
+                            t.sessionId.contains(q, ignoreCase = true) ||
+                            t.status.contains(q, ignoreCase = true) ||
+                            t.workspaceDir.contains(q, ignoreCase = true) ||
+                            t.worktreeBranch.contains(q, ignoreCase = true) ||
+                            spName.contains(q, ignoreCase = true)
+                    }
+                }
+            }
+
+            if (filteredTasks.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.AccountTree,
+                            contentDescription = null,
+                            tint = palette.fgMoreSubtle,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = s.botNoDelegatedSessions,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.fgSubtle,
+                        )
+                    }
+                }
+            } else {
+                val grouped = remember(filteredTasks) {
+                    filteredTasks.groupBy { it.spaceId.ifBlank { "__ungrouped__" } }
+                }
+                val orderedGroupKeys = remember(grouped, spacesById) {
+                    grouped.keys.sortedWith(
+                        compareByDescending<String> { key ->
+                            grouped[key].orEmpty().any { BotTaskStatus.isOpen(it.status) }
+                        }.thenByDescending { key ->
+                            grouped[key].orEmpty().maxOfOrNull { it.updatedAtMs } ?: 0L
+                        }.thenBy { key ->
+                            if (key == "__ungrouped__") "zzzz" else spacesById[key]?.name ?: key
+                        },
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    orderedGroupKeys.forEach { groupKey ->
+                        val groupTasks = grouped[groupKey].orEmpty()
+                        val spaceName = if (groupKey == "__ungrouped__") {
+                            s.botUngroupedSpace
+                        } else {
+                            spacesById[groupKey]?.name?.ifBlank { groupKey } ?: groupKey
+                        }
+                        val openCount = groupTasks.count { BotTaskStatus.isOpen(it.status) }
+                        val isExpanded = groupKey !in collapsedSpaceIds || q.isNotEmpty()
+
+                        item(key = "bot-space-hdr-$groupKey") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.bgBase.copy(alpha = 0.45f))
+                                    .clickable {
+                                        collapsedSpaceIds = if (groupKey in collapsedSpaceIds) {
+                                            collapsedSpaceIds - groupKey
+                                        } else {
+                                            collapsedSpaceIds + groupKey
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = palette.fgMoreSubtle,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountTree,
+                                    contentDescription = null,
+                                    tint = if (openCount > 0) palette.accent else palette.fgSubtle,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = spaceName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.fgBase,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (openCount > 0) "$openCount/${groupTasks.size}" else "${groupTasks.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = fonts.mono),
+                                    color = if (openCount > 0) palette.busy else palette.fgMoreSubtle,
+                                )
+                            }
+                        }
+
+                        if (isExpanded) {
+                            items(groupTasks, key = { "bot-task-sess-${it.sessionId}" }) { task ->
+                                val isSelected = state.appMode == AppMode.WORKSPACE &&
+                                    state.activeSessionId == task.sessionId
+                                DelegatedTaskSessionRow(
+                                    task = task,
+                                    isSelected = isSelected,
+                                    onClick = { store.openDelegatedTaskSession(task) },
+                                )
+                            }
+                        }
+
+                        item(key = "bot-space-div-$groupKey") {
+                            HorizontalDivider(color = palette.separator.copy(alpha = 0.65f), thickness = 1.dp)
+                        }
+                    }
+                }
+            }
+        } else if (state.workspaces.isEmpty()) {
             Box(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
                 contentAlignment = Alignment.Center,
@@ -1049,4 +1204,92 @@ private fun OpenWorkspaceDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } },
     )
+}
+
+@Composable
+private fun DelegatedTaskSessionRow(
+    task: BotAssignmentTask,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalCrushPalette.current
+    val fonts = LocalCrushFonts.current
+
+    val statusColor = when (task.status) {
+        BotTaskStatus.RUNNING, BotTaskStatus.QUEUED -> palette.busy
+        BotTaskStatus.WAITING_APPROVAL, BotTaskStatus.WAITING_ANSWER, BotTaskStatus.REVIEWING -> palette.warning
+        BotTaskStatus.COMPLETED -> palette.success
+        BotTaskStatus.ERROR, BotTaskStatus.STOPPED, BotTaskStatus.CANCELLED -> palette.error
+        else -> palette.fgMoreSubtle
+    }
+    val statusIcon = when (task.status) {
+        BotTaskStatus.RUNNING -> Icons.Outlined.PlayCircle
+        BotTaskStatus.QUEUED -> Icons.Outlined.Schedule
+        BotTaskStatus.WAITING_APPROVAL, BotTaskStatus.WAITING_ANSWER -> Icons.Outlined.HourglassEmpty
+        BotTaskStatus.REVIEWING -> Icons.Outlined.RateReview
+        BotTaskStatus.COMPLETED -> Icons.Outlined.CheckCircle
+        BotTaskStatus.ERROR, BotTaskStatus.STOPPED -> Icons.Outlined.ErrorOutline
+        BotTaskStatus.CANCELLED -> Icons.Outlined.Cancel
+        else -> Icons.Outlined.SubdirectoryArrowRight
+    }
+    val dirLabel = task.worktreeDir.ifBlank { task.workspaceDir }
+        .trimEnd('/', '\\')
+        .substringAfterLast('/')
+        .substringAfterLast('\\')
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isSelected) palette.primary.copy(alpha = 0.16f) else palette.bgLeastVisible)
+            .clickable(onClick = onClick)
+            .padding(end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(if (isSelected) 3.dp else 0.dp)
+                .height(42.dp)
+                .background(palette.primary),
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = if (isSelected) 15.dp else 18.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                imageVector = statusIcon,
+                contentDescription = task.status,
+                tint = statusColor,
+                modifier = Modifier.size(15.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = task.title.ifBlank { task.sessionId.take(8) },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (isSelected || BotTaskStatus.isOpen(task.status)) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (isSelected) palette.fgBase else palette.fgSubtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = buildList {
+                    add(task.status)
+                    if (task.worktreeBranch.isNotBlank()) add(task.worktreeBranch)
+                    else if (dirLabel.isNotBlank()) add(dirLabel)
+                }.joinToString(" · ")
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = fonts.mono),
+                    color = palette.fgMoreSubtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (BotTaskStatus.isOpen(task.status)) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+            }
+        }
+    }
 }

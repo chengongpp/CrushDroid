@@ -483,6 +483,10 @@ interface AppStrings {
     val botPgpBadgeInvalid: String
     val botPgpBadgeSignedOut: String
     val botInboxFilterSuspicious: String
+    // Bot Sidebar Delegated Sessions
+    val botNoDelegatedSessions: String
+    val botUngroupedSpace: String
+    val botFilterDelegatedPlaceholder: String
 }
 
 object EnStrings : AppStrings {
@@ -942,6 +946,10 @@ object EnStrings : AppStrings {
     override val botPgpBadgeInvalid = "Suspicious (Invalid Sig)"
     override val botPgpBadgeSignedOut = "Signed"
     override val botInboxFilterSuspicious = "Suspicious"
+    // Bot Sidebar Delegated Sessions
+    override val botNoDelegatedSessions = "No delegated task sessions yet"
+    override val botUngroupedSpace = "Ungrouped"
+    override val botFilterDelegatedPlaceholder = "Filter delegated sessions..."
 }
 
 object ZhCnStrings : AppStrings {
@@ -1401,6 +1409,10 @@ object ZhCnStrings : AppStrings {
     override val botPgpBadgeInvalid = "可疑（签名无效）"
     override val botPgpBadgeSignedOut = "已签名"
     override val botInboxFilterSuspicious = "可疑"
+    // Bot 侧栏委派子会话
+    override val botNoDelegatedSessions = "Bot 暂未委派子会话"
+    override val botUngroupedSpace = "未归类事项"
+    override val botFilterDelegatedPlaceholder = "筛选委派子会话..."
 }
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {

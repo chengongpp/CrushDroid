@@ -19,15 +19,13 @@ sealed interface BotTimelineItem {
 
     data class UserMessage(
         val message: BotMessage,
-    ) : BotTimelineItem {
-        override val stableKey: String = "user:${message.id}"
-    }
+        override val stableKey: String = "user:${message.id}",
+    ) : BotTimelineItem
 
     data class TaskReport(
         val message: BotMessage,
-    ) : BotTimelineItem {
-        override val stableKey: String = "report:${message.id}"
-    }
+        override val stableKey: String = "report:${message.id}",
+    ) : BotTimelineItem
 
     data class BotTurn(
         override val stableKey: String,
@@ -67,6 +65,12 @@ object BotTimelineHelper {
         }
 
         val out = ArrayList<BotTimelineItem>()
+        val keyCounts = HashMap<String, Int>()
+        fun uniqueKey(base: String): String {
+            val n = (keyCounts[base] ?: 0) + 1
+            keyCounts[base] = n
+            return if (n == 1) base else "$base#$n"
+        }
 
         var curTurnId: String? = null
         var curKeyBase: String? = null
@@ -81,7 +85,7 @@ object BotTimelineHelper {
             if (curThinking.isNotEmpty() || curToolCalls.isNotEmpty() || curReplies.isNotEmpty()) {
                 out.add(
                     BotTimelineItem.BotTurn(
-                        stableKey = "turn:$keyBase",
+                        stableKey = uniqueKey("turn:$keyBase"),
                         turnId = curTurnId.orEmpty(),
                         thinkingBlocks = curThinking.toList(),
                         toolCalls = curToolCalls.toList(),
@@ -105,11 +109,11 @@ object BotTimelineHelper {
                     if (!msg.display && msg.userKind != "report") continue
                     flushTurn()
                     if (msg.userKind == "report") {
-                        out.add(BotTimelineItem.TaskReport(msg))
+                        out.add(BotTimelineItem.TaskReport(msg, stableKey = uniqueKey("report:${msg.id}")))
                     } else {
                         val body = msg.displayBody().trim()
                         if (body.isNotEmpty() || msg.attachments.isNotEmpty()) {
-                            out.add(BotTimelineItem.UserMessage(msg))
+                            out.add(BotTimelineItem.UserMessage(msg, stableKey = uniqueKey("user:${msg.id}")))
                         }
                     }
                 }

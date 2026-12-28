@@ -237,4 +237,21 @@ class BotProtocolTest {
         assertTrue(turn.toolCalls[0].hasResult)
         assertEquals(listOf("All done!"), turn.replyBubbles)
     }
+
+    @Test
+    fun midTurnSteerNeverProducesDuplicateTimelineKeys() {
+        val msgs = listOf(
+            BotMessage(id = "u1", turnId = "turn_steer", role = "user", userKind = "typed", display = true, visibleText = "Start task"),
+            BotMessage(id = "a1", turnId = "turn_steer", role = "assistant", display = true, visibleText = "Working on it..."),
+            BotMessage(id = "u2", turnId = "turn_steer", role = "user", userKind = "typed", display = true, visibleText = "Actually also check X"),
+            BotMessage(id = "a2", turnId = "turn_steer", role = "assistant", display = true, visibleText = "Sure, checked X too."),
+        )
+
+        val timeline = BotTimelineHelper.buildTimeline(msgs)
+        assertEquals(4, timeline.size)
+        val keys = timeline.map { it.stableKey }
+        assertEquals(keys.size, keys.distinct().size)
+        assertEquals("turn:turn_steer", keys[1])
+        assertEquals("turn:turn_steer#2", keys[3])
+    }
 }

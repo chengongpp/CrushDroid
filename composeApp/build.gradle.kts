@@ -170,10 +170,17 @@ compose.desktop {
         mainClass = "com.crushdroid.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "CrushDroid"
-            // Compose Desktop DMG/MSI packaging requires MAJOR >= 1
+            // Compose Desktop DMG/MSI/EXE packaging requires MAJOR >= 1
             packageVersion = "1.0.0"
+            includeAllModules = true
+
+            windows {
+                iconFile.set(project.file("src/desktopMain/resources/crushdroid_icon.ico"))
+                menuGroup = "CrushDroid"
+                shortcut = true
+            }
         }
     }
 }
